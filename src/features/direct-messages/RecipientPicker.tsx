@@ -236,10 +236,7 @@ export function RecipientPicker({
         person.pubkey !== viewer &&
         !excludedPubkeys.includes(person.pubkey) &&
         !agentUnavailable(session, person.pubkey) &&
-        // Agents still loading are not yet known to be uncontrolled.
-        (!person.isAgent ||
-          controlled.has(person.pubkey) ||
-          agents.managedPending) &&
+        (!person.isAgent || controlled.has(person.pubkey)) &&
         !selected.some((item) => item.pubkey === person.pubkey),
     );
     const picked = usage.pick(
@@ -325,7 +322,6 @@ export function RecipientPicker({
     };
   }, [
     agents.selectable,
-    agents.managedPending,
     channels,
     profiles,
     directory.people,
@@ -436,9 +432,7 @@ export function RecipientPicker({
       person.pubkey === session.viewer ||
       excludedPubkeys.includes(person.pubkey) ||
       agentUnavailable(session, person.pubkey) ||
-      (person.isAgent &&
-        !controlled.has(person.pubkey) &&
-        !agents.managedPending) ||
+      (person.isAgent && !controlled.has(person.pubkey)) ||
       selection.current.some((item) => item.pubkey === person.pubkey)
     )
       return;
@@ -812,7 +806,10 @@ export function RecipientPicker({
                       );
                     }}
                   </Virtualizer>
-                  {(channelsOnly || (!directory.loading && !directory.error && !agents.managedPending)) &&
+                  {(channelsOnly ||
+                    (!directory.loading &&
+                      !directory.error &&
+                      !agents.managedPending)) &&
                     !candidates.length &&
                     !matchingChannels.length && (
                       <p>
@@ -824,8 +821,9 @@ export function RecipientPicker({
                             : "No matching people."}
                       </p>
                     )}
+                  {/* Agents still loading may add controlled ones. */}
                   {!channelsOnly &&
-                    directory.loading &&
+                    (directory.loading || agents.managedPending) &&
                     (!query.trim() || !candidates.length) && (
                       <div role="status" aria-label="Loading people">
                         <div aria-hidden="true">
