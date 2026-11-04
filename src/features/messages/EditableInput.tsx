@@ -121,6 +121,7 @@ import {
   composerClipboard,
   identityLink,
   pastedFiles,
+  pastedHtml,
 } from "./composer-clipboard";
 import {
   mentionBoundary,
@@ -2768,7 +2769,7 @@ export function EditableInput({
             )
               return true;
             // Code takes visible text verbatim; prose preserves copied web links.
-            const html = event.clipboardData?.getData("text/html") ?? "";
+            const html = pastedHtml(event.clipboardData);
             if (
               current.current.preservePlainTextLineBreaks &&
               !html &&
