@@ -244,7 +244,16 @@ async function page(
     component: appComponent ?? (() => <p>App content</p>),
     ...linkedPanel,
   };
-  const available = [panel, app];
+  const profile: RegisteredPanel = {
+    id: "profile",
+    key: "fixture:profile",
+    pluginId: "fixture",
+    revision: "1",
+    title: "Profile",
+    matches: (target) => target.startsWith("nostr:npub"),
+    component: () => <p>Profile content</p>,
+  };
+  const available = [panel, app, profile];
   let handleOpen: ((request: PanelOpenRequest) => boolean) | undefined;
   const panels: Panels = {
     ui: { Workspace: () => null, useSplit: vi.fn() },
@@ -1327,6 +1336,34 @@ it("gives a Solo chat's side tab its own header actions, opening it in the main 
   // A team channel's tab keeps the panel's own header.
   await h.user.click(screen.getByRole("tab", { name: "Beta" }));
   expect(screen.queryByRole("button", { name: "Chat actions" })).toBeNull();
+});
+
+it("opens a profile from a Solo side tab's Share access", async () => {
+  const h = await page("stream", {
+    open: vi.fn(async () => ({ status: "opened" as const })),
+    snapshot: () => ({ entry: { id: "visit" }, attempt: {} }),
+  } as unknown as Navigation);
+  const tabs = renderHook(() => useChannelTabState(h.session, "alpha"));
+  act(() =>
+    tabs.result.current.setTabs((items) => [
+      ...items,
+      { id: "conversation:gamma", kind: "conversation", channelId: "gamma" },
+    ]),
+  );
+  await h.user.click(await screen.findByRole("tab", { name: "Gamma" }));
+  await h.user.click(
+    await screen.findByRole("button", { name: "Share access" }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: /Share access/ });
+  await h.user.click(
+    await within(dialog).findByRole("button", { name: /^Open profile for/ }),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(await screen.findByText("Profile content")).toBeVisible();
+  await h.user.click(screen.getByRole("button", { name: "Close Profile tab" }));
+  // The profile replaced Gamma in the pane, unmounting its toolbar. While a
+  // pane keeps tabs, closing one leaves focus with them.
+  expect(screen.getByRole("tab", { name: "Gamma" })).toHaveFocus();
 });
 
 it("keeps a side tab's failed move recoverable after switching tabs", async () => {
