@@ -151,10 +151,13 @@ import { useSavedThreadDraft, useThreadDraft } from "./draft-places";
 import { useMissingThreadRoot } from "./missing-thread-roots";
 
 export type MessageLinkOrigin = Readonly<{
-  rootId: string;
+  rootId?: string;
   /** The view the row reads in, when it reads in one: the conversation, or
    * the thread with this root. An opening can become a dialog on it. */
   view?: Readonly<{ rootId?: string | undefined }> | undefined;
+  /** Where the destination returns focus when the link's own control leaves
+   * with its surface, as a media-review comment's does. */
+  returnFocus?: HTMLElement | undefined;
 }>;
 export type MessageRowProps = {
   row: ChannelMessage;
