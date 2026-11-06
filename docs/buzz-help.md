@@ -88,7 +88,12 @@ if that desktop app is up and running.
     **Notifications**, **Shortcuts**, **Agent setup**, **Decisions API**,
     **Speech to text**, **External apps** and **Software updates**. In the
     Mac app, **Buzz → Check for Updates…** opens **Software updates** and
-    checks.
+    checks. A downloaded update shows **Update** in the top bar; updating
+    restarts Buzz and stops agent turns on this device. Its menu, and
+    **Software updates**, offer **Update when agents are idle**: Buzz restarts
+    once no local agent has had work for a minute. While it waits the top bar
+    shows **Scheduled**; click it to update now, or cancel from its menu.
+    Reloading Buzz drops the wait.
   - **Plugins**: **Manage plugins**, plus each plugin's own page (Builderlab,
     Attention, Claude, GitHub, Focus and so on).
 
