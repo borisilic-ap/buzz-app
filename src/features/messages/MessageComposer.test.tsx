@@ -95,6 +95,7 @@ import { setEditWithUpArrowPreference } from "./edit-key-preference";
 import { createRelaySession, type RelaySession } from "../relay/session";
 import { keypair, metadata, roster, signed } from "../relay/testing";
 import type { EventTemplate } from "nostr-tools";
+import { npubEncode } from "nostr-tools/nip19";
 import type { RelayEvent } from "../relay/events";
 import type {
   ChannelMessage,
@@ -18059,6 +18060,64 @@ it("settles a pending mention into the owner's agent from another community once
   expect(await screen.findByRole("dialog")).toHaveTextContent(
     /Bring Rocket into/,
   );
+});
+
+const rocketKey = "e".repeat(64);
+it.each([
+  ["hex key", rocketKey],
+  ["npub", npubEncode(rocketKey)],
+  ["nostr:npub", `nostr:${npubEncode(rocketKey)}`],
+])(
+  "settles a pending mention of the %s of the owner's agent from another community into it once their agents here load, after the directory found no one",
+  async (_, typed) => {
+    const h = mountDirectoryMention({
+      agents: elsewhereAgent({ pubkey: rocketKey, name: "Rocket" }),
+      channel: { channelType: "stream" },
+    });
+    h.setLibrary([], "loading");
+    await h.user.type(h.input(), `@${typed}`);
+    // Its key holds the agent as its name does; the author lookup finds
+    // no profile here first.
+    await screen.findByText("Loading recipients…");
+    await waitFor(() => expect(h.people).toHaveBeenCalled());
+    await h.release({ people: [], hasMore: false });
+    expect(screen.queryByRole("option")).toBeNull();
+    await h.user.keyboard(" ");
+    expect(h.chip(typed)).toHaveAttribute("aria-busy", "true");
+    h.setLibrary([]);
+    await waitFor(() => expect(h.input()).toHaveValue("@Rocket "));
+    expect(h.chip(typed)).toBeNull();
+    expect(h.recipients()).toHaveLength(1);
+    h.submit();
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      /Bring Rocket into/,
+    );
+    expect(h.messages.send).not.toHaveBeenCalled();
+  },
+);
+
+it("shows the owner's agent from another community for its key once their agents here load, after the directory found no one, and Space tags it", async () => {
+  const h = mountDirectoryMention({
+    agents: elsewhereAgent({ pubkey: rocketKey, name: "Rocket" }),
+    channel: { channelType: "stream" },
+  });
+  h.setLibrary([], "loading");
+  await h.user.type(h.input(), `@${rocketKey}`);
+  await screen.findByText("Loading recipients…");
+  await waitFor(() => expect(h.people).toHaveBeenCalled());
+  await h.release({ people: [], hasMore: false });
+  expect(screen.queryByRole("option")).toBeNull();
+  h.setLibrary([]);
+  await screen.findByRole("option", { name: /In oss\.example\.com/ });
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  await h.user.keyboard(" ");
+  await waitFor(() => expect(h.input()).toHaveValue("@Rocket "));
+  expect(h.recipients()).toHaveLength(1);
+  h.submit();
+  expect(await screen.findByRole("dialog")).toHaveTextContent(
+    /Bring Rocket into/,
+  );
+  expect(h.messages.send).not.toHaveBeenCalled();
 });
 
 it("settles a pending mention into the owner's agent from another community that is archived here, as Tab would", async () => {
