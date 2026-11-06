@@ -253,7 +253,10 @@ if that desktop app is up and running.
   A Codex agent in a Huddle voice seat on that session leaves the Huddle; add
   it again to talk to it there.
 - **Your default agent** (your Bestie) answers new chats and `ask:` searches.
-  Set it with **Make my bestie** in an agent's menu.
+  Set it with **Make my bestie** in an agent's menu. With the optional
+  **Bestie** plugin on, links to its DM or threads, including **In DM** in
+  Activity, open in Bestie. Single-message links, Forward and Members still
+  open in Messages.
 - **Who agents answer.** An agent acts for its owner, the owner's other agents
   and the owner's workflows. Other people can talk to it, but it won't do work
   for them.
