@@ -5263,7 +5263,7 @@ export class AgentsService extends Service implements Agents {
       this.listeners.delete(listener);
     };
   };
-  /** Whether agents this copy runs are working, for the update notice to wait
+  /** Whether agents this copy runs are working, for the top-bar Update action to wait
    * on: a restart stops their turns. Read-only, and not part of `Agents`. */
   readonly work = Object.freeze({
     isWorking: () => this.runners.isWorking(),
