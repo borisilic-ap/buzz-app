@@ -18,13 +18,13 @@ import {
   parseInherited,
 } from "../../features/agents/gateway/forwarding";
 import {
-  configExtensions,
   GooseProcess,
   REQUEST_TIMEOUT_MS,
   type Choice,
   type GooseHost,
   type Spawn,
 } from "./goose";
+import { nativeSnapshot } from "./mcp-print";
 import {
   type ConfigValue,
   valuesOf,
@@ -699,13 +699,10 @@ export class GooseSetup {
     }));
   }
 
-  /** The extensions goose's own config loads, which its agents run too. */
+  /** The extensions goose's own config loads, which its agents run too,
+   * and their print. */
   inheritedMcp() {
-    return this.with(async (goose) =>
-      (await configExtensions(goose))
-        .filter((e) => e.enabled)
-        .map((e) => ({ name: e.configKey, source: "From your goose config" })),
-    );
+    return this.with((goose) => nativeSnapshot(goose));
   }
   private with<T>(
     run: (goose: GooseProcess, cwd: string) => Promise<T>,
