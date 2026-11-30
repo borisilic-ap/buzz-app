@@ -1026,6 +1026,70 @@ pub(crate) fn verified_artifact(mut artifact: ProcessArtifact) -> Result<PathBuf
 }
 
 /// Process `process_id` as the grants of plugin `id` at `revision` declare it.
+/// Whether `name` is set in the environment process `process_id` would start
+/// with, for a name its manifest lists in `managed.envPresence`. Built the
+/// way a spawn builds it, `envAgent`'s list included; never the value.
+#[tauri::command]
+pub(crate) async fn plugin_host_env_present<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    manager: tauri::State<'_, PluginManager>,
+    id: String,
+    revision: String,
+    process_id: String,
+    name: String,
+    env_agent: Option<String>,
+) -> Result<bool, String> {
+    let lookup = revision.clone();
+    let declared = with_manager(manager, move |manager| {
+        declared_process(&manager, &id, &lookup, &process_id)
+    })
+    .await?;
+    if !declared
+        .managed
+        .as_ref()
+        .is_some_and(|managed| managed.env_presence.contains(&name))
+    {
+        return Err("The variable is not declared".into());
+    }
+    load_login_shell_environment().await;
+    // Only a process that gets the agent lists checks them.
+    let secrets = [crate::agent_env::SECRET.to_owned()];
+    let agent_env = if declared.agent_env {
+        crate::agent_env::for_spawn(
+            &app.state(),
+            &app.state(),
+            &secrets,
+            env_agent.as_deref(),
+            &declared,
+            &revision,
+            false,
+        )
+        .await?
+    } else {
+        Default::default()
+    };
+    let mut command = Command::new("buzz-env-present");
+    set_environment(
+        &mut command,
+        login_shell_environment(),
+        &agent_env,
+        &effective_path(),
+        &HashMap::new(),
+        &app.package_info().version.to_string(),
+    )?;
+    let set = |value: Option<&OsStr>| value.is_some_and(|value| !value.is_empty());
+    Ok(
+        match command
+            .as_std()
+            .get_envs()
+            .find(|(key, _)| *key == OsStr::new(&name))
+        {
+            Some((_, value)) => set(value),
+            None => set(std::env::var_os(&name).as_deref()),
+        },
+    )
+}
+
 pub(crate) fn declared_process(
     manager: &buzzodz_plugins::Manager,
     id: &str,

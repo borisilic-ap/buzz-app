@@ -189,6 +189,10 @@ pub struct ManagedCopy {
     /// The program's path inside a version folder; the program name by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry: Option<String>,
+    /// Variables whose presence, never value, the plugin may check in the
+    /// environment the program would start with.
+    #[serde(default, rename = "envPresence", skip_serializing_if = "Vec::is_empty")]
+    pub env_presence: Vec<String>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -256,6 +260,13 @@ fn valid_managed(managed: &ManagedCopy) -> bool {
         && managed.entry.as_deref().is_none_or(|entry| {
             let parts: Vec<_> = entry.split('/').collect();
             parts.len() <= 4 && parts.into_iter().all(segment)
+        })
+        && managed.env_presence.len() <= 16
+        && managed.env_presence.iter().all(|name| {
+            (1..=64).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
         })
 }
 fn valid_program(program: &str, args: &[String]) -> bool {

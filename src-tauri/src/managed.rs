@@ -617,6 +617,7 @@ mod tests {
         ManagedCopy {
             dir: "agent".into(),
             entry: entry.map(str::to_owned),
+            env_presence: Vec::new(),
         }
     }
 

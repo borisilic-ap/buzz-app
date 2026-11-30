@@ -154,6 +154,7 @@
     "allow-plugin-host-read-file-page",
     "allow-plugin-host-platform",
     "allow-plugin-host-private-folder",
+    "allow-plugin-host-env-present",
     "allow-plugin-host-process-write",
     "allow-plugin-host-process-kill",
     "allow-plugin-host-process-bind-agent",

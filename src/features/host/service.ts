@@ -289,6 +289,14 @@ export interface Host {
   /** Buzz's private folder `name` beside its data, created only the user can
    * open; refuses one that is a link. `host.files`. */
   privateFolder?: (name: string) => Promise<string>;
+  /** Whether `name`, one the manifest lists in the process's
+   * `managed.envPresence`, is set in the environment it would start with,
+   * `envAgent`'s list included. Never the value. */
+  envPresent?: (
+    processId: string,
+    name: string,
+    options?: Readonly<{ envAgent?: string }>,
+  ) => Promise<boolean>;
   /** The host's OS and processor, as Rust names them (`macos`, `aarch64`). */
   platform?: () => Promise<HostPlatform>;
   /** Buzz's own copies of a manifest `managed` process: one folder per
@@ -776,6 +784,18 @@ export class HostService extends Service implements Host {
 
   privateFolder(name: string) {
     return this.files<string>("plugin_host_private_folder", { name });
+  }
+
+  envPresent(
+    processId: string,
+    name: string,
+    { envAgent }: Readonly<{ envAgent?: string }> = {},
+  ) {
+    return this.files<boolean>("plugin_host_env_present", {
+      processId,
+      name,
+      ...(envAgent && { envAgent }),
+    });
   }
 
   platform() {
