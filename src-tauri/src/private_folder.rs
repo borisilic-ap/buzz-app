@@ -23,7 +23,10 @@ fn refuse_links(base: &Path, path: &Path) -> Result<(), String> {
             Ok(metadata) if crate::managed::is_link(&metadata) || !metadata.is_dir() => {
                 return Err("The private folder is not a folder".into());
             }
-            _ => {}
+            Ok(_) => {}
+            // Not made yet; `make` checks again once it is.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
         }
     }
     Ok(())
@@ -115,7 +118,9 @@ mod windows {
             if ok == 0 {
                 return Err(std::io::Error::last_os_error().to_string());
             }
-            let user = &*(buffer.as_ptr() as *const TOKEN_USER);
+            // The byte buffer isn't aligned for `TOKEN_USER`; its SID
+            // pointer still points into `buffer`.
+            let user: TOKEN_USER = std::ptr::read_unaligned(buffer.as_ptr().cast());
             let length = windows_sys::Win32::Security::GetLengthSid(user.User.Sid);
             sids.push(
                 std::slice::from_raw_parts(user.User.Sid as *const u8, length as usize).to_vec(),
@@ -189,8 +194,8 @@ mod windows {
         Ok(())
     }
 
-    /// Whether the folder's list is protected and holds only full,
-    /// inherited allow entries, one for each of `owners()`.
+    /// Whether the folder's list is protected and holds only full allow
+    /// entries that its contents inherit, one for each of `owners()`.
     pub(super) fn private(folder: &Path) -> Result<bool, String> {
         let sids = owners()?;
         let mut acl: *mut ACL = std::ptr::null_mut();
@@ -228,7 +233,9 @@ mod windows {
                     let header = &*(ace as *const ACE_HEADER);
                     let inherit = (CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE) as u8;
                     if u32::from(header.AceType) != ACCESS_ALLOWED_ACE_TYPE
-                        || header.AceFlags & inherit != inherit
+                        // Exactly: not inherited itself, and applying to
+                        // the folder as well as what it holds.
+                        || header.AceFlags != inherit
                     {
                         return false;
                     }
@@ -282,10 +289,11 @@ pub(crate) async fn plugin_host_private_folder(
         .map_err(|_| "The private folder is not a UTF-8 path".into())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn refuses_a_linked_private_folder() {
         let base = tempfile::tempdir().unwrap();
@@ -295,5 +303,45 @@ mod tests {
         std::fs::create_dir(base.path().join("real")).unwrap();
         assert!(refuse_links(base.path(), &base.path().join("real")).is_ok());
         assert!(!valid_name("../x") && !valid_name("") && valid_name("claude-code-review-home"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn refuses_a_junction() {
+        let base = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let link = base.path().join("review");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(outside.path())
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        assert!(refuse_links(base.path(), &link).is_err());
+        assert!(refuse_links(base.path(), &link.join("inner")).is_err());
+        std::fs::create_dir(base.path().join("real")).unwrap();
+        assert!(refuse_links(base.path(), &base.path().join("real")).is_ok());
+        assert!(refuse_links(base.path(), &base.path().join("missing")).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn grants_only_the_user_system_and_administrators() {
+        let folder = tempfile::tempdir().unwrap();
+        // A new folder inherits its parent's list.
+        assert!(!windows::private(folder.path()).unwrap());
+        restrict(folder.path()).unwrap();
+        assert!(windows::private(folder.path()).unwrap());
+        // An extra entry, here read access for Everyone, is taken away again.
+        let granted = std::process::Command::new("icacls")
+            .arg(folder.path())
+            .args(["/grant", "*S-1-1-0:(OI)(CI)(R)"])
+            .output()
+            .unwrap();
+        assert!(granted.status.success(), "{granted:?}");
+        assert!(!windows::private(folder.path()).unwrap());
+        restrict(folder.path()).unwrap();
+        assert!(windows::private(folder.path()).unwrap());
     }
 }

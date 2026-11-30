@@ -68,15 +68,34 @@ fn list(dir: &Path, suffix: &str) -> Result<Vec<Listed>, String> {
     Ok(found)
 }
 
-fn stat(path: &Path) -> Result<Stat, String> {
-    let file = std::fs::File::open(path).map_err(|error| match error.kind() {
+/// Opens the regular file at `path` for reading, as `host_files::read` does:
+/// never waiting on a FIFO, and naming a folder as not a file.
+fn open(path: &Path) -> Result<std::fs::File, String> {
+    // Windows refuses to open a folder at all, with "Access is denied".
+    if path.is_dir() {
+        return Err(format!("{} is not a file", path.display()));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options.open(path).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => format!("{}: No such file", path.display()),
         _ => format!("Could not read {}: {error}", path.display()),
     })?;
-    let metadata = file.metadata().map_err(|error| error.to_string())?;
-    if !metadata.is_file() {
+    if !file
+        .metadata()
+        .map_err(|error| error.to_string())?
+        .is_file()
+    {
         return Err(format!("{} is not a file", path.display()));
     }
+    Ok(file)
+}
+
+fn stat(path: &Path) -> Result<Stat, String> {
+    let file = open(path)?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
     Ok(Stat {
         size: metadata.len(),
         mtime_ms: ms(metadata.modified()),
@@ -124,13 +143,7 @@ fn page(path: &Path, start: u64, end: u64) -> Result<Vec<u8>, String> {
     if end < start || end - start > MAX_PAGE_BYTES {
         return Err("A page is at most 32 MiB".into());
     }
-    let mut file = std::fs::File::open(path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => format!("{}: No such file", path.display()),
-        _ => format!("Could not read {}: {error}", path.display()),
-    })?;
-    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err(format!("{} is not a file", path.display()));
-    }
+    let mut file = open(path)?;
     file.seek(std::io::SeekFrom::Start(start))
         .map_err(|error| error.to_string())?;
     let mut data = Vec::new();

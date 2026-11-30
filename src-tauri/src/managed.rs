@@ -4,7 +4,6 @@
 //! version to run.
 
 use std::collections::HashMap;
-use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,6 +11,7 @@ use std::time::Duration;
 use buzzodz_plugins::{HostProcess, ManagedCopy};
 use futures_util::StreamExt as _;
 use sha2::{Digest as _, Sha256};
+use tokio::io::AsyncWriteExt as _;
 
 use crate::{with_manager, PluginManager};
 
@@ -210,22 +210,22 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// `path` under `root`; ignoring case where the file system usually does.
+/// `path` under `root`, compared folder by folder; ignoring case where the
+/// file system usually does.
 fn strip<'a>(path: &'a Path, root: &Path) -> Option<&'a Path> {
-    if cfg!(any(target_os = "macos", windows)) {
-        let (lower, prefix) = (
-            path.to_string_lossy().to_lowercase(),
-            root.to_string_lossy().to_lowercase(),
-        );
-        lower.starts_with(&prefix).then_some(())?;
-        let mut rest = path.components();
-        for _ in root.components() {
-            rest.next()?;
+    let same = |a: Component, b: Component| {
+        if cfg!(any(target_os = "macos", windows)) {
+            a.as_os_str().to_string_lossy().to_lowercase()
+                == b.as_os_str().to_string_lossy().to_lowercase()
+        } else {
+            a == b
         }
-        Some(rest.as_path())
-    } else {
-        path.strip_prefix(root).ok()
+    };
+    let mut rest = path.components();
+    for part in root.components() {
+        same(rest.next()?, part).then_some(())?;
     }
+    Some(rest.as_path())
 }
 
 fn valid_checksum(sha256: &str) -> bool {
@@ -289,6 +289,9 @@ pub(crate) async fn plugin_host_managed_install(
         return Err("Unsupported archive".into());
     }
     let url = reqwest::Url::parse(&install.url).map_err(|_| "Invalid release URL")?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("Invalid release URL".into());
+    }
     if url.scheme() != "https" || !origins.contains(&url.origin().ascii_serialization()) {
         return Err("Host request origin is not declared".into());
     }
@@ -320,12 +323,13 @@ async fn install_release(
     let reuse = binary.clone();
     let expected = sha256.clone();
     let (root_for_check, managed_for_check) = (root.clone(), managed.clone());
+    let (program_for_check, version_for_check) = (program.clone(), version.clone());
     let reused = tauri::async_runtime::spawn_blocking(move || {
         program_matches(
             &root_for_check,
             &managed_for_check,
-            &program,
-            &version,
+            &program_for_check,
+            &version_for_check,
             &reuse,
             &expected,
         )
@@ -336,31 +340,62 @@ async fn install_release(
         return Ok("already-installed");
     }
     let folder = binary.parent().ok_or("Invalid release")?.to_path_buf();
-    std::fs::create_dir_all(&folder).map_err(|_| "Could not make the install folder")?;
-    // The folders it made must still be real ones before anything goes in.
-    let mut walk = root.clone();
-    check(&walk, true)?;
-    for part in folder
-        .strip_prefix(&root)
-        .map_err(|_| "Invalid release")?
-        .components()
-    {
-        walk.push(part);
-        check(&walk, true)?;
-    }
-    let part = folder.join(format!(".part-{}", uuid::Uuid::new_v4().simple()));
-    let downloaded = download(client, url, &part).await;
-    let result = match downloaded {
-        Ok(hash) if hash == sha256 => executable(&part)
-            .and_then(|()| std::fs::rename(&part, &binary))
-            .map_err(|_| "Could not install the download".to_owned()),
-        Ok(_) => Err("The download did not match its checksum".into()),
-        Err(error) => Err(error),
+    let folders = || -> Result<Vec<PathBuf>, String> {
+        let mut walk = root.clone();
+        let mut all = vec![walk.clone()];
+        for part in folder
+            .strip_prefix(&root)
+            .map_err(|_| "Invalid release")?
+            .components()
+        {
+            walk.push(part);
+            all.push(walk.clone());
+        }
+        Ok(all)
     };
-    if result.is_err() {
-        let _ = std::fs::remove_file(&part);
+    // No folder on the way may be a link, before or after making the rest.
+    for existing in folders()? {
+        match check(&existing, true) {
+            Err(error) if error == NOT_INSTALLED => break,
+            other => other?,
+        }
     }
-    result.map(|()| "installed")
+    std::fs::create_dir_all(&folder).map_err(|_| "Could not make the install folder")?;
+    for made in folders()? {
+        check(&made, true)?;
+    }
+    let part = Part(folder.join(format!(".part-{}", uuid::Uuid::new_v4().simple())));
+    if download(client, url, &part.0).await? != sha256 {
+        return Err("The download did not match its checksum".into());
+    }
+    if executable(&part.0)
+        .and_then(|()| std::fs::rename(&part.0, &binary))
+        .is_ok()
+    {
+        return Ok("installed");
+    }
+    // Another build may have put the same release in place first, and on
+    // Windows its running program can't be replaced.
+    let reused = tauri::async_runtime::spawn_blocking(move || {
+        program_matches(&root, &managed, &program, &version, &binary, &sha256)
+    })
+    .await
+    .map_err(|_| "Install failed")?;
+    if reused {
+        Ok("already-installed")
+    } else {
+        Err("Could not install the download".into())
+    }
+}
+
+/// A partial download, deleted unless it was moved into place, including
+/// when the install is cancelled.
+struct Part(PathBuf);
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// Whether the version's program is already installed with these bytes; if
@@ -384,10 +419,9 @@ async fn download(
     url: reqwest::Url,
     part: &Path,
 ) -> Result<String, String> {
-    let response = client
-        .get(url)
-        .send()
+    let response = tokio::time::timeout(STALL, client.get(url).send())
         .await
+        .map_err(|_| "The download stalled")?
         .map_err(|_| "The download failed")?;
     if !response.status().is_success() {
         return Err(format!(
@@ -395,10 +429,11 @@ async fn download(
             response.status().as_u16()
         ));
     }
-    let mut file = std::fs::OpenOptions::new()
+    let mut file = tokio::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(part)
+        .await
         .map_err(|_| "Could not save the download")?;
     let mut hash = Sha256::new();
     let mut total = 0u64;
@@ -415,9 +450,12 @@ async fn download(
         }
         hash.update(&chunk);
         file.write_all(&chunk)
+            .await
             .map_err(|_| "Could not save the download")?;
     }
-    file.sync_all().map_err(|_| "Could not save the download")?;
+    file.sync_all()
+        .await
+        .map_err(|_| "Could not save the download")?;
     Ok(format!("{:x}", hash.finalize()))
 }
 
@@ -441,10 +479,14 @@ fn read_current(root: &Path) -> Option<String> {
 
 /// Whether release `a` is newer than release `b`.
 fn newer(a: &str, b: &str) -> bool {
-    let parts = |version: &str| -> Vec<u64> {
+    // By digits rather than as numbers, which a long part would overflow.
+    let parts = |version: &str| -> Vec<(usize, String)> {
         version
             .split('.')
-            .map(|part| part.parse().unwrap_or(0))
+            .map(|part| {
+                let digits = part.trim_start_matches('0');
+                (digits.len(), digits.to_owned())
+            })
             .collect()
     };
     parts(a) > parts(b)
@@ -559,9 +601,8 @@ fn switch(
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        let real_folder = entry
-            .file_type()
-            .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink());
+        let real_folder = std::fs::symlink_metadata(entry.path())
+            .is_ok_and(|metadata| metadata.is_dir() && !is_link(&metadata));
         if !real_folder
             || !valid_version(&name)
             || name == version
@@ -749,7 +790,7 @@ mod tests {
 
     /// Serves `body` over plain HTTP to every request, until the test ends.
     fn serve(body: Vec<u8>) -> reqwest::Url {
-        use std::io::Read;
+        use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         std::thread::spawn(move || {
@@ -818,6 +859,61 @@ mod tests {
             .success());
     }
 
+    #[tokio::test]
+    async fn a_cancelled_install_leaves_no_partial_file() {
+        // Sends part of a large body, then nothing more.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/release", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 4096]);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\nabc");
+            std::thread::sleep(Duration::from_secs(30));
+        });
+        let root = tempfile::tempdir().unwrap();
+        let client = reqwest::Client::new();
+        let install = install_release(
+            root.path().to_owned(),
+            managed(None),
+            "agent".into(),
+            "1.0.0".into(),
+            "0".repeat(64),
+            reqwest::Url::parse(&url).unwrap(),
+            &client,
+        );
+        assert!(tokio::time::timeout(Duration::from_secs(2), install)
+            .await
+            .is_err());
+        assert_eq!(
+            std::fs::read_dir(root.path().join("1.0.0"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_install_makes_no_folder_through_a_link() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("1.0.0")).unwrap();
+        let client = reqwest::Client::new();
+        let installed = install_release(
+            root.path().to_owned(),
+            managed(Some("bin/agent")),
+            "agent".into(),
+            "1.0.0".into(),
+            "0".repeat(64),
+            reqwest::Url::parse("http://127.0.0.1:9/release").unwrap(),
+            &client,
+        )
+        .await;
+        assert_eq!(installed, Err("The managed copy is a link".into()));
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+
     #[test]
     fn switching_keeps_what_others_need() {
         let root = tempfile::tempdir().unwrap();
@@ -848,6 +944,31 @@ mod tests {
             switch(root.path(), &managed(None), "agent", "9.9.9", &[]),
             Err(NOT_INSTALLED.into())
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn switching_skips_a_version_still_running() {
+        let root = tempfile::tempdir().unwrap();
+        for version in ["1.5.0", "2.0.0"] {
+            file(&root.path().join(version).join(name("agent")));
+        }
+        let running = root.path().join("1.0.0").join(name("agent"));
+        std::fs::create_dir_all(running.parent().unwrap()).unwrap();
+        std::fs::copy(r"C:\Windows\System32\PING.EXE", &running).unwrap();
+        let mut child = std::process::Command::new(&running)
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::fs::write(root.path().join("current"), "1.5.0").unwrap();
+        let switched = switch(root.path(), &managed(None), "agent", "2.0.0", &[]);
+        let _ = child.kill();
+        let _ = child.wait();
+        let switched = switched.unwrap();
+        assert_eq!(switched.skipped, vec!["1.0.0".to_owned()]);
+        assert!(switched.pruned.is_empty());
+        assert!(running.exists());
     }
 
     #[test]
@@ -881,6 +1002,16 @@ mod tests {
                     .unwrap()
                     .join("other")
                     .join("3")
+                    .join("agent")
+                    .to_str()
+                    .unwrap(),
+            ),
+            // A sibling folder whose name starts with the root's.
+            process(
+                root.parent()
+                    .unwrap()
+                    .join("agent-extra")
+                    .join("4")
                     .join("agent")
                     .to_str()
                     .unwrap(),

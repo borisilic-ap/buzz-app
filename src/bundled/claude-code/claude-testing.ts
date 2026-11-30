@@ -2,6 +2,7 @@
 // plugin's native steps run for real, for tests.
 import {
   closeSync,
+  existsSync,
   fstatSync,
   mkdirSync,
   openSync,
@@ -436,12 +437,15 @@ export function fsHost(home: string): NativeHost {
           const path = join(entry.parentPath, entry.name);
           return { path, mtimeMs: statSync(path).mtimeMs };
         }),
-    resolveDirectory: async (path) => {
+    resolveDirectory: async (path, options) => {
       const full = expand(path);
       // Only the agent's workspace lies outside Claude's own folders.
       if (!full.startsWith(join(home, ".claude"))) return "/Users/me/.buzz";
-      // As the app's host does, a missing directory is created.
-      mkdirSync(full, { recursive: true });
+      // As the app's host does, a missing directory is created unless the
+      // caller says not to.
+      if (options?.create === false) {
+        if (!existsSync(full)) throw new Error(`Could not find ${path}`);
+      } else mkdirSync(full, { recursive: true });
       return full;
     },
   };

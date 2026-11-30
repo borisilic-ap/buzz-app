@@ -843,16 +843,24 @@ export class HostService extends Service implements Host {
       use: (processId, version, options) =>
         call("plugin_host_managed_use", { processId, version, options }),
       lock: async (processId, lock) => {
+        const id = this.ctx.pluginOwner?.id;
         const handle = await call<number>("plugin_host_managed_lock", {
           processId,
           lock,
         });
         const unlock = () =>
-          invoke<void>("plugin_host_managed_unlock", {
-            id: this.ctx.pluginOwner?.id,
-            handle,
-          }).catch(() => undefined);
-        const release = this.ctx.effect(() => () => void unlock(), "lock");
+          invoke<void>("plugin_host_managed_unlock", { id, handle }).catch(
+            () => undefined,
+          );
+        // The lock ends with the plugin, including one taken as it was
+        // unloading.
+        let release: () => void;
+        try {
+          release = this.ctx.effect(() => () => void unlock(), "lock");
+        } catch (error) {
+          void unlock();
+          throw error;
+        }
         return async () => {
           release();
           await unlock();

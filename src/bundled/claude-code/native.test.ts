@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -128,6 +129,16 @@ it("lists, finds the first prompt and pages a project as find, grep and dd did",
   expect(
     (await output(spawn, "size", { cwd, args: ["s.jsonl"] })).stdout,
   ).toMatch(/^\d+ s\.jsonl\n$/);
+});
+
+it("lists nothing, without creating it, for a workspace with no project folder yet", async () => {
+  const home = disk();
+  const spawn = withNative(async () => started, fsHost(home));
+  const listed = await output(spawn, "list", {
+    cwd: "~/.claude/projects/fresh",
+  });
+  expect(listed).toMatchObject({ stdout: "", code: 0 });
+  expect(existsSync(join(home, ".claude/projects/fresh"))).toBe(false);
 });
 
 it("downloads the release named for the platform, and keeps protected agents' copy when switching", async () => {

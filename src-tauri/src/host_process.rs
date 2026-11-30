@@ -264,11 +264,16 @@ impl HostProcesses {
                     // Windows has no SIGTERM. Stopping closed its input,
                     // which an agent reads as its end; whatever is still
                     // running after the grace period goes with its job.
+                    let ended = tokio::time::timeout(STOP_GRACE, child.wait()).await;
                     #[cfg(windows)]
-                    if tokio::time::timeout(STOP_GRACE, child.wait()).await.is_err() {
-                        job.terminate(STOP_GRACE).await;
-                    }
-                    match tokio::time::timeout(STOP_GRACE, child.wait()).await {
+                    let ended = match ended {
+                        Err(_) => {
+                            job.terminate(STOP_GRACE).await;
+                            tokio::time::timeout(STOP_GRACE, child.wait()).await
+                        }
+                        ended => ended,
+                    };
+                    match ended {
                         Ok(status) => status.ok(),
                         Err(_) => {
                             let _ = child.start_kill();
@@ -1057,8 +1062,12 @@ pub(crate) async fn plugin_host_env_present<R: tauri::Runtime>(
         return Err("The variable is not declared".into());
     }
     let command = spawn_environment(&app, &declared, &revision, env_agent.as_deref()).await?;
-    let set = |value: Option<&OsStr>| value.is_some_and(|value| !value.is_empty());
-    Ok(set(inherited(&command, &name).as_deref()))
+    Ok(env_present(&command, &name))
+}
+
+/// Whether a process started with `command` gets `name` with a value.
+fn env_present(command: &Command, name: &str) -> bool {
+    inherited(command, name).is_some_and(|value| !value.is_empty())
 }
 
 /// A declared process's NO_PROXY and no_proxy, empty where unset, and whether
@@ -1079,8 +1088,13 @@ pub(crate) async fn plugin_host_proxy_environment<R: tauri::Runtime>(
     })
     .await?;
     let command = spawn_environment(&app, &declared, &revision, env_agent.as_deref()).await?;
+    Ok(proxy_environment(&command))
+}
+
+/// The proxy settings a process started with `command` gets.
+fn proxy_environment(command: &Command) -> serde_json::Value {
     let value = |name: &str| {
-        inherited(&command, name)
+        inherited(command, name)
             .map(|value| value.to_string_lossy().into_owned())
             .unwrap_or_default()
     };
@@ -1094,10 +1108,10 @@ pub(crate) async fn plugin_host_proxy_environment<R: tauri::Runtime>(
     ]
     .iter()
     .any(|name| !value(name).is_empty());
-    Ok(serde_json::json!({
+    serde_json::json!({
         "lists": [value("NO_PROXY"), value("no_proxy")],
         "proxied": proxied,
-    }))
+    })
 }
 
 /// A variable as a process started with `command`'s environment gets it.
@@ -1105,8 +1119,14 @@ fn inherited(command: &Command, name: &str) -> Option<std::ffi::OsString> {
     match command
         .as_std()
         .get_envs()
-        .find(|(key, _)| *key == OsStr::new(name))
-    {
+        // Windows names variables without regard to case.
+        .find(|(key, _)| {
+            if cfg!(windows) {
+                key.eq_ignore_ascii_case(name)
+            } else {
+                *key == OsStr::new(name)
+            }
+        }) {
         Some((_, value)) => value.map(OsStr::to_owned),
         None => std::env::var_os(name),
     }
@@ -1121,9 +1141,10 @@ async fn spawn_environment<R: tauri::Runtime>(
     env_agent: Option<&str>,
 ) -> Result<Command, String> {
     load_login_shell_environment().await;
-    // Only a process that gets the agent lists checks them.
+    // Only a bundled process that gets the agent lists checks them, as a
+    // spawn passes them to no other.
     let secrets = [crate::agent_env::SECRET.to_owned()];
-    let agent_env = if declared.agent_env {
+    let agent_env = if declared.agent_env && revision == "bundled" {
         crate::agent_env::for_spawn(
             &app.state(),
             &app.state(),

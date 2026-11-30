@@ -454,8 +454,14 @@ pub(crate) fn effective_path() -> OsString {
         let local = std::env::var_os("USERPROFILE")
             .filter(|home| !home.is_empty())
             .map(|home| Path::new(&home).join(".local").join("bin"));
-        let inherited = std::env::split_paths(&path)
-            .filter(|dir| !dir.as_os_str().is_empty() && Some(dir) != local.as_ref());
+        // Windows folder names ignore case.
+        let same = |dir: &PathBuf| {
+            local
+                .as_ref()
+                .is_some_and(|local| local.as_os_str().eq_ignore_ascii_case(dir.as_os_str()))
+        };
+        let inherited =
+            std::env::split_paths(&path).filter(|dir| !dir.as_os_str().is_empty() && !same(dir));
         std::env::join_paths(local.clone().into_iter().chain(inherited)).unwrap_or(path)
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
@@ -492,6 +498,10 @@ fn compose_path(
     std::env::join_paths(directories).unwrap_or_else(|_| inherited.to_owned())
 }
 
+/// What a bare program name on Windows may end in, in the order tried.
+#[cfg(windows)]
+const WINDOWS_EXTENSIONS: [&str; 4] = ["exe", "com", "cmd", "bat"];
+
 pub(crate) fn resolve_program(program: &str, effective_path: &OsStr) -> PathBuf {
     #[cfg(target_os = "macos")]
     {
@@ -512,11 +522,17 @@ pub(crate) fn resolve_program(program: &str, effective_path: &OsStr) -> PathBuf 
     // extensions. Batch files are safe to run: std refuses arguments cmd.exe
     // would reinterpret.
     #[cfg(windows)]
-    if Path::new(program).extension().is_none() && !program.contains(['/', '\\']) {
+    if !program.contains(['/', '\\'])
+        && !WINDOWS_EXTENSIONS.iter().any(|extension| {
+            program
+                .to_ascii_lowercase()
+                .ends_with(&format!(".{extension}"))
+        })
+    {
+        // Appended, so a dotted name such as `python3.12` keeps its dot.
         if let Some(executable) = std::env::split_paths(effective_path)
             .flat_map(|dir| {
-                ["exe", "com", "cmd", "bat"]
-                    .map(|extension| dir.join(program).with_extension(extension))
+                WINDOWS_EXTENSIONS.map(|extension| dir.join(format!("{program}.{extension}")))
             })
             .find(|path| std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()))
         {
@@ -1440,5 +1456,52 @@ mod windows_tests {
         let process_id = descendant_id(&marker).await;
         assert_eq!(reader.await.unwrap(), None);
         assert_descendant_exited(process_id);
+    }
+
+    #[test]
+    fn a_bare_name_finds_its_program_on_path() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        for name in ["tool.cmd", "python3.12.exe", "named.exe"] {
+            fs::write(second.path().join(name), "").unwrap();
+        }
+        fs::write(first.path().join("tool.bat"), "").unwrap();
+        let path = std::env::join_paths([first.path(), second.path()]).unwrap();
+        // The first folder with any match wins, as cmd.exe picks.
+        assert_eq!(
+            super::resolve_program("tool", &path),
+            first.path().join("tool.bat")
+        );
+        assert_eq!(
+            super::resolve_program("python3.12", &path),
+            second.path().join("python3.12.exe")
+        );
+        // A name with its extension, or a path, is left to Windows.
+        assert_eq!(
+            super::resolve_program("named.EXE", &path),
+            PathBuf::from("named.EXE")
+        );
+        assert_eq!(
+            super::resolve_program("missing", &path),
+            PathBuf::from("missing")
+        );
+    }
+
+    #[test]
+    fn the_users_own_bin_comes_first_once() {
+        let Some(home) = std::env::var_os("USERPROFILE") else {
+            return;
+        };
+        let local = Path::new(&home).join(".local").join("bin");
+        let path = effective_path();
+        let folders: Vec<_> = std::env::split_paths(&path).collect();
+        assert_eq!(folders.first(), Some(&local));
+        assert_eq!(
+            folders
+                .iter()
+                .filter(|dir| dir.as_os_str().eq_ignore_ascii_case(local.as_os_str()))
+                .count(),
+            1
+        );
     }
 }

@@ -110,8 +110,12 @@ export const withNative =
   (spawn: Spawn, host: NativeHost): Spawn =>
   async (id, options) => {
     const args = options?.args ?? [];
-    const at = async (name: string) =>
-      `${await host.resolveDirectory(options?.cwd ?? "~", { create: false })}/${name}`;
+    // Resolved once a call, however many files it names.
+    let folder: Promise<string> | undefined;
+    const at = async (name: string) => {
+      folder ??= host.resolveDirectory(options?.cwd ?? "~", { create: false });
+      return `${await folder}/${name}`;
+    };
     const step = (work: () => Promise<Output>) => finished(work(), options);
     switch (id) {
       case "claude":
@@ -211,9 +215,17 @@ export const withNative =
         });
       case "list":
         return step(async () => {
-          const folder = await host.resolveDirectory(options?.cwd ?? "~", {
-            create: false,
-          });
+          const cwd = options?.cwd ?? "~";
+          // A workspace with no sessions yet has no project folder, which
+          // `find` listed as nothing.
+          const folder = await host
+            .resolveDirectory(cwd, { create: false })
+            .catch((error: unknown) => {
+              if (String(error).includes(`Could not find ${cwd}`)) return null;
+              throw error;
+            });
+          if (folder === null) return { stdout: "", code: 0 };
+          const root = folder.replace(/[\\/]+$/, "");
           const minutes = args[0] === "-mmin" ? -Number(args[1]) : undefined;
           const since =
             minutes === undefined ? -Infinity : Date.now() - minutes * 60_000;
@@ -222,7 +234,7 @@ export const withNative =
             .filter((file) => file.mtimeMs >= since)
             .map(
               (file) =>
-                `./${file.path.slice(folder.length + 1).replaceAll("\\", "/")}\n`,
+                `./${file.path.slice(root.length + 1).replaceAll("\\", "/")}\n`,
             );
           return { stdout: lines.join(""), code: 0 };
         });

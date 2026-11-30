@@ -1399,3 +1399,58 @@ fn host_programs_never_load_an_appimage_bundle() {
         );
     }
 }
+
+#[test]
+fn a_spawn_sees_its_own_environment_over_buzzs() {
+    // Buzz's own environment always has PATH; an unset name falls through.
+    let mut command = Command::new("agent");
+    assert_eq!(inherited(&command, "PATH"), std::env::var_os("PATH"));
+    assert_eq!(inherited(&command, "BUZZ_TEST_NEVER_SET"), None);
+    command.env("BUZZ_TEST_SET", "yes").env_remove("PATH");
+    assert_eq!(inherited(&command, "BUZZ_TEST_SET"), Some("yes".into()));
+    assert_eq!(inherited(&command, "PATH"), None, "a removed variable");
+    // Windows names variables without regard to case.
+    assert_eq!(
+        inherited(&command, "buzz_test_set").is_some(),
+        cfg!(windows)
+    );
+}
+
+#[test]
+fn env_presence_is_a_set_nonempty_value() {
+    let mut command = Command::new("agent");
+    command
+        .env("BUZZ_TEST_KEY", "secret")
+        .env("BUZZ_TEST_EMPTY", "");
+    assert!(env_present(&command, "BUZZ_TEST_KEY"));
+    assert!(!env_present(&command, "BUZZ_TEST_EMPTY"));
+    assert!(!env_present(&command, "BUZZ_TEST_NEVER_SET"));
+}
+
+#[test]
+fn proxy_environment_gives_the_lists_and_never_the_proxy() {
+    let mut command = Command::new("agent");
+    for name in [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+    ] {
+        command.env_remove(name);
+    }
+    assert_eq!(
+        proxy_environment(&command),
+        serde_json::json!({ "lists": ["", ""], "proxied": false })
+    );
+    command
+        .env("HTTPS_PROXY", "http://user:password@proxy:8080")
+        .env("NO_PROXY", "localhost,.internal");
+    let reported = proxy_environment(&command);
+    assert_eq!(reported["proxied"], true);
+    assert_eq!(reported["lists"][0], "localhost,.internal");
+    assert!(!reported.to_string().contains("password"));
+}
