@@ -54,7 +54,7 @@ function store(saved = true) {
 }
 beforeEach(() => void store());
 
-/** A host whose `claude.sh review` prints a review folder, and whose
+/** A host whose review step prints a review folder, and whose
  * `claude auth status` reports `own`, the person's own setup (signed out
  * unless set); every start but that check is recorded. */
 function host(own: Record<string, unknown> = { loggedIn: false }) {

@@ -12,7 +12,6 @@ import type {
 import { ClaudeAuth } from "./auth";
 import { ClaudeProcess, ENV, type ClaudeModel, type Spawn } from "./claude";
 import { PROCESS_LIMIT, withRoom } from "./sessions";
-import script from "./claude.sh?raw";
 import {
   PROTECTED_CLAUDE_ROOT,
   PROTECTED_CLAUDE_VERSION,
@@ -39,35 +38,15 @@ const RELEASES = "https://downloads.claude.ai/claude-code-releases";
 /** Sessions pass --system-prompt-snapshot (2.1.267+); model discovery also
  * needs --safe-mode (2.1.169+). */
 export const MIN_VERSION = "2.1.267";
-/** `uname -sm` to the release's platform name. */
+/** The host's platform, as `uname -sm` named it, to the release's. */
 const PLATFORMS: Readonly<Record<string, string>> = {
   "Darwin arm64": "darwin-arm64",
   "Darwin x86_64": "darwin-x64",
   "Linux aarch64": "linux-arm64",
   "Linux x86_64": "linux-x64",
+  "Windows aarch64": "win32-arm64",
+  "Windows x86_64": "win32-x64",
 };
-
-/** The `claude.sh` step behind each process the plugin starts by name. */
-const STEPS: Readonly<Record<string, string>> = {
-  claude: "run",
-  install: "install",
-  use: "use",
-  review: "review",
-  "inherited-headers": "inherited-headers",
-};
-/** Starts `claude` and its other steps as steps of `claude.sh`, which the
- * manifest grants as `bash -c`; other processes start as declared. */
-export const withScript =
-  (spawn: Spawn): Spawn =>
-  (id, options) => {
-    const step = STEPS[id];
-    return step
-      ? spawn("claude-sh", {
-          ...options,
-          args: [script, "claude.sh", step, ...(options?.args ?? [])],
-        })
-      : spawn(id, options);
-  };
 
 /** Orders `a.b.c` versions; negative when `a` is older. */
 export function compareVersions(a: string, b: string) {
@@ -189,10 +168,7 @@ export async function checkClaude(
 const pinned =
   (spawn: Spawn, version: string): Spawn =>
   (id, options) =>
-    spawn(id, {
-      ...options,
-      env: { ...options?.env, BUZZ_CLAUDE_VERSION: version },
-    });
+    spawn(id, id === "claude" ? { ...options, version } : options);
 
 /** A downloaded release must start and answer the protocol Buzz drives it
  * with, listing its models without a turn, before any session uses it. */

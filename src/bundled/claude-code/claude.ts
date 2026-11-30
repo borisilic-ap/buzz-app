@@ -164,14 +164,14 @@ export const ENV: Readonly<Record<string, string | null>> = {
   CLAUDE_PID: null,
 };
 
-/** How long `claude.sh`'s inherited-headers check may take. */
+/** How long the inherited-headers check may take. */
 const INHERITED_CHECK_MS = 15_000;
 /** How long a turn or compaction waits on one attribution control call
  * before going on unattributed. */
 const ATTRIBUTION_CALL_MS = 5_000;
 
 /** Whether the env `spawn` starts Claude with sets its custom headers, from
- * `claude.sh`'s presence-only check; undefined when the check fails. */
+ * the host's presence-only check; undefined when the check fails. */
 async function setsInheritedHeaders(spawn: Spawn) {
   let answer = "";
   try {

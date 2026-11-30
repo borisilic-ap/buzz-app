@@ -46,7 +46,13 @@ import type { RelayData } from "../../features/relay/service";
 import { ClaudeLogoIcon } from "../../shared/design-system/icons";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { AgentCreateDialog } from "../agents/AgentCreateDialog";
-import { manifestProcesses } from "./claude-testing";
+import { manifestProcesses, stepsHost } from "./claude-testing";
+import { withNative } from "./native";
+
+vi.mock("./native", async (actual) => {
+  const real = await actual<typeof import("./native")>();
+  return { ...real, withNative: vi.fn(real.withNative) };
+});
 import { apply, inject } from "./index";
 import { type Config, DEFAULT_CONFIG } from "./runtime";
 import { ClaudeSetup } from "./setup";
@@ -247,12 +253,9 @@ function applied({
   }
   const listed = manifestProcesses(home);
   const spawn = vi.fn(async (id: string, options: HostProcessOptions = {}) => {
-    // Claude and its install steps run as steps of claude.sh: its script, $0
-    // and step come first.
-    const step = id === "claude-sh" ? options.args?.[2] : undefined;
-    const name = step === "run" ? "claude" : (step ?? id);
-    const args = (options.args ?? []).slice(step ? 3 : 0).join(" ");
-    // The manifest's listing and search run for real on a copy of `files`.
+    const name = id;
+    const args = (options.args ?? []).join(" ");
+    // The listing, search and reads run for real on a copy of `files`.
     if (
       ["list", "starts", "size", "read-page", "read", "workspace"].includes(
         name,
@@ -321,6 +324,9 @@ function applied({
     agentProtection: { registerModels: vi.fn() },
     host: {
       spawn,
+      // The plugin's steps reach `spawn` by name (see `apply` below); these
+      // only make it a host Claude can run on.
+      ...stepsHost(home, spawn),
       // Offer the installed release unless the test requests an update.
       request: vi.fn(async ({ url }: { url: string }) => ({
         status: 200,
@@ -364,6 +370,9 @@ function applied({
     },
     effect: vi.fn(),
   };
+  // The plugin's steps reach the stand-in `spawn` by name, as the host
+  // answers them natively.
+  vi.mocked(withNative).mockImplementationOnce((run) => run);
   apply(ctx as never);
   return {
     type,
@@ -3100,8 +3109,7 @@ it.each([
     const original = spawn.getMockImplementation();
     if (!original) throw new Error("Missing spawn implementation");
     spawn.mockImplementation(async (id, options = {}) => {
-      if (options.args?.includes("install"))
-        throw new Error("Setup could not start");
+      if (id === "install") throw new Error("Setup could not start");
       return original(id, options);
     });
     fireEvent.click(signIn);

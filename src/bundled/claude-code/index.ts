@@ -23,7 +23,9 @@ import { ClaudeDefaults } from "./defaults";
 import { HARNESS } from "./attribution";
 import { routeFor, upstreamFor } from "../../features/agents/gateway/route";
 import { ClaudeRuntime, type Config, config, DEFAULT_CONFIG } from "./runtime";
-import { ClaudeSetup, withScript } from "./setup";
+import { ClaudeSetup } from "./setup";
+import { withNative, type NativeHost } from "./native";
+import type { Host } from "../../features/host/service";
 import { createTabs } from "./tabs";
 import { targetKey } from "../../features/navigation/targets";
 import { activeRoute, routeLabel } from "../../features/agents/model-routes";
@@ -34,6 +36,46 @@ import { usageOn } from "../../features/agents/standalone-sessions";
 export { TYPE_ID };
 /** How often Buzz's copy of Claude looks for a new release. */
 const UPDATE_MS = 6 * 60 * 60_000;
+
+/** The host commands Claude's steps run on, when this host has them all. */
+function nativeHost(host: Host): NativeHost | undefined {
+  const {
+    managed,
+    platform,
+    privateFolder,
+    envPresent,
+    readFile,
+    readFilePage,
+    stat,
+    listFiles,
+    resolveDirectory,
+  } = host;
+  if (
+    !managed ||
+    !platform ||
+    !privateFolder ||
+    !envPresent ||
+    !readFile ||
+    !readFilePage ||
+    !stat ||
+    !listFiles ||
+    !resolveDirectory
+  )
+    return undefined;
+  const bind = <F extends (...args: never[]) => unknown>(f: F) =>
+    f.bind(host) as F;
+  return {
+    managed,
+    platform: bind(platform),
+    privateFolder: bind(privateFolder),
+    envPresent: bind(envPresent),
+    readFile: bind(readFile),
+    readFilePage: bind(readFilePage),
+    stat: bind(stat),
+    listFiles: bind(listFiles),
+    resolveDirectory: bind(resolveDirectory),
+  };
+}
 
 export const inject = [
   "agents",
@@ -47,7 +89,9 @@ export const apply: PluginModule["apply"] = (ctx) => {
   if (!isTauri() || !/Mac|Linux|Win/i.test(navigator.platform)) return;
   const { agents, host } = ctx;
   const typeKey = `${ctx.pluginOwner?.id ?? "buzz.claude-code"}/${TYPE_ID}`;
-  const spawn = host.spawn && withScript(host.spawn.bind(host));
+  const native = nativeHost(host);
+  const spawn =
+    host.spawn && native && withNative(host.spawn.bind(host), native);
   const readFile = host.readFile?.bind(host);
   const setup = new ClaudeSetup(spawn, (input) => host.request(input));
   // Older replacement auth implementations need not provide key management.

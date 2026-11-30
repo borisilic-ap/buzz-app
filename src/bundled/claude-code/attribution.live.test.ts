@@ -22,7 +22,6 @@ import {
 import type { HostProcessOptions } from "../../features/host/service";
 import { ELSEWHERE, INHERITED } from "./attribution";
 import { ClaudeProcess, type Spawn } from "./claude";
-import script from "./claude.sh?raw";
 
 const BIN = process.env.CLAUDE_LIVE_BIN;
 const MODEL = "claude-sonnet-4-6";
@@ -108,8 +107,8 @@ const RELOAD_MS = 4_000;
 
 /** A spawn of the real binary in an isolated config folder whose settings
  * point it at the stand-in, as a person's gateway setup does, with
- * `inherited` in its env as from the app's. `claude.sh`'s inherited-headers
- * check runs as itself, in the same env. */
+ * `inherited` in its env as from the app's. The host's inherited-headers
+ * check is answered from the same env. */
 function isolated(
   settings: Record<string, string>,
   inherited: Record<string, string> = {},
@@ -138,7 +137,13 @@ function isolated(
     });
     const [program, args] =
       _id === "inherited-headers"
-        ? ["bash", ["-c", script, "claude.sh", "inherited-headers"]]
+        ? [
+            process.execPath,
+            [
+              "-e",
+              "process.stdout.write(process.env.ANTHROPIC_CUSTOM_HEADERS ? 'set\\n' : 'unset\\n')",
+            ],
+          ]
         : [BIN ?? "claude", options.args ?? []];
     const child = spawnChild(program, args, {
       cwd: home,

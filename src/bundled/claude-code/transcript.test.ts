@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
   chmodSync,
@@ -13,7 +12,6 @@ import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type { HostProcessOptions } from "../../features/host/service";
 import { manifestProcesses } from "./claude-testing";
-import manifest from "./manifest.json";
 import type { EventData } from "../../features/relay/events";
 import { fileStore, localStore } from "../../features/agents/state";
 import type { TranscriptTurn } from "../../features/agents/activity-transcript";
@@ -1220,35 +1218,6 @@ it("searches every session again after the clock is set back", async () => {
     expect(read?.turns.map((turn) => turn.sessionId)).toEqual(["writing"]);
   } finally {
     now.mockRestore();
-  }
-});
-
-it("passes this platform's base64 a session path it reads as a file", async () => {
-  const { spawn, reads } = host({});
-  await readTranscript(
-    spawn,
-    "~/.buzz",
-    conversation,
-    false,
-    new AbortController().signal,
-  );
-  const path = reads[0]?.args?.[0] ?? "";
-  const read = manifest.host.processes.find((process) => process.id === "read");
-  const root = mkdtempSync(join(tmpdir(), "claude-projects-"));
-  try {
-    mkdirSync(join(root, "-Users-me--buzz"));
-    writeFileSync(join(root, "-Users-me--buzz", "session-1.jsonl"), "{}\n");
-    const output = execFileSync(
-      read?.program ?? "",
-      [...(read?.args ?? []), path],
-      {
-        cwd: root,
-        encoding: "utf8",
-      },
-    );
-    expect(atob(output.replace(/\s/g, ""))).toBe("{}\n");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
   }
 });
 

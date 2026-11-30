@@ -38,7 +38,7 @@ export type Step = (
 ) => Promise<void>;
 type Env = Readonly<Record<string, string | null>>;
 
-/** Runs a `claude.sh` step; its output, or throws what it printed. */
+/** Runs one of the plugin's steps; its output, or throws what it printed. */
 async function output(spawn: Spawn, id: string) {
   let stdout = "";
   let stderr = "";

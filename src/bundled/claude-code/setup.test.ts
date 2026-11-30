@@ -5,12 +5,11 @@ import type {
 } from "../../features/host/service";
 import type { Spawn } from "./claude";
 import { fakeSpawn, MODELS, sessionState } from "./claude-testing";
-import script from "./claude.sh?raw";
 import manifest from "./manifest.json";
 import { PROTECTED_CLAUDE_ROOT, PROTECTED_CLAUDE_VERSION } from "./security";
 import { PROCESS_LIMIT } from "./sessions";
 import { ClaudeAuth, type Step } from "./auth";
-import { checkClaude, ClaudeSetup, MIN_VERSION, withScript } from "./setup";
+import { checkClaude, ClaudeSetup, MIN_VERSION } from "./setup";
 
 /** Native's Claude key store (`claude_key.rs`): whether a key is saved. */
 const nativeKey = vi.hoisted(() => ({ saved: true }));
@@ -41,7 +40,7 @@ it("declares protected file reads through the bundled helper with a positional p
 const REVIEW_HOME =
   "/Users/me/Library/Application Support/Buzz/claude-code-review-home";
 const KEY = "sk-ant-api03-saved";
-/** `spawn` where `claude.sh review` prints the review folder, with a key
+/** `spawn` where the review step prints the review folder, with a key
  * saved natively unless `saved` is false. */
 function signedIn(spawn: Spawn, saved = true): Spawn {
   nativeKey.saved = saved;
@@ -629,7 +628,7 @@ function releases(
   const claude = fakeSpawn();
   const spawn = async (id: string, options: HostProcessOptions = {}) => {
     const args = options.args ?? [];
-    const version = options.env?.BUZZ_CLAUDE_VERSION ?? state.current;
+    const version = options.version ?? state.current;
     if (id === "claude" && args.includes("stream-json")) {
       if (!quits || version !== quits.version) return claude.spawn(id, options);
       queueMicrotask(() => options.onStderr?.(quits.stderr));
@@ -698,7 +697,7 @@ it("installs the latest release once it passes its test", async () => {
   await setup.run("install");
   expect(state.fetched).toEqual([`2.1.300 darwin-arm64 ${CHECKSUM}`]);
   // The test ran the new release, not the copy in use.
-  expect(claude.processes[0]?.options.env?.BUZZ_CLAUDE_VERSION).toBe("2.1.300");
+  expect(claude.processes[0]?.options.version).toBe("2.1.300");
   expect(claude.processes[0]?.killed).toBe(true);
   expect(state.used).toEqual(["2.1.300"]);
   expect(setup.snapshot()).toMatchObject({
@@ -770,21 +769,6 @@ it("waits for a Claude agent before the first download", async () => {
   expect(requests).toEqual([]);
   await setup.update(true);
   expect(requests).toHaveLength(2);
-});
-
-it("starts Claude and its install steps as steps of claude.sh", async () => {
-  const { spawn, calls } = scripted({});
-  const run = withScript(spawn);
-  await run("claude", { args: ["--version"] });
-  await run("use", { args: ["2.1.300"] });
-  await run("platform");
-  await run("claude-protected-arm64", { args: ["--version"] });
-  expect(calls).toEqual([
-    { id: "claude-sh", args: [script, "claude.sh", "run", "--version"] },
-    { id: "claude-sh", args: [script, "claude.sh", "use", "2.1.300"] },
-    { id: "platform", args: [] },
-    { id: "claude-protected-arm64", args: ["--version"] },
-  ]);
 });
 
 /** A Mac on which the host starts the pinned protected copy once
@@ -1080,7 +1064,7 @@ it("counts the protected install wait in a review's 60 s budget", async () => {
   );
 });
 
-it("pins the protected release where claude.sh installs it", () => {
+it("pins the protected release where Buzz installs its managed copy", () => {
   const path = `${PROTECTED_CLAUDE_ROOT}/${PROTECTED_CLAUDE_VERSION}/claude`;
   const artifact = { path, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) };
   expect(

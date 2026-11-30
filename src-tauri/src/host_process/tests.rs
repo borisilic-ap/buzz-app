@@ -1309,7 +1309,7 @@ async fn claude_child_key(
         &mut command,
         &secrets,
         "buzz.claude-code",
-        "claude-sh",
+        "claude",
         &agent_env,
         &shared,
     )
