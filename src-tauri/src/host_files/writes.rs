@@ -293,6 +293,18 @@ fn read_link(path: &Path) -> Result<Option<String>, String> {
         .map_err(|_| "The link is not a UTF-8 path".into())
 }
 
+/// The names directly in the folder `dir`, which must not be a link.
+fn entries(dir: &Path) -> Result<Vec<String>, String> {
+    refuse_links(dir)?;
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(|error| error.to_string())? {
+        let name = entry.map_err(|error| error.to_string())?.file_name();
+        names.push(name.into_string().map_err(|_| "A name is not UTF-8")?);
+    }
+    names.sort();
+    Ok(names)
+}
+
 /// Writes `bytes` to `path`, replacing it whole, for a plugin granted file
 /// writes.
 #[tauri::command]
@@ -378,6 +390,19 @@ pub(crate) async fn plugin_host_read_link(
     super::granted(manager, id, revision).await?;
     let file = locate(&path, None)?;
     bounded(&READS, move || read_link(&file)).await
+}
+
+/// The names directly in a folder, for a plugin that reads files.
+#[tauri::command]
+pub(crate) async fn plugin_host_list_entries(
+    manager: tauri::State<'_, PluginManager>,
+    id: String,
+    revision: String,
+    dir: String,
+) -> Result<Vec<String>, String> {
+    super::granted(manager, id, revision).await?;
+    let folder = locate(&dir, None)?;
+    bounded(&READS, move || entries(&folder)).await
 }
 
 #[cfg(test)]

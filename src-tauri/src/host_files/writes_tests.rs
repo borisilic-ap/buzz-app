@@ -180,3 +180,13 @@ fn link_makes_a_link_once_and_reads_it_back() {
 fn writes_refuse_parent_folder_parts() {
     assert!(writable("/a/../b").is_err());
 }
+
+#[test]
+fn entries_names_a_folder_and_refuses_a_linked_one() {
+    let (_temp, base) = dir();
+    std::fs::write(base.join("b"), "x").unwrap();
+    std::fs::create_dir(base.join("a")).unwrap();
+    assert_eq!(entries(&base).unwrap(), ["a", "b"]);
+    symlink(&base.join("a"), &base.join("linked"));
+    assert!(entries(&base.join("linked")).is_err());
+}

@@ -313,6 +313,9 @@ export interface Host {
   /** Links `path` to `target` unless something is there: a symlink, or on
    * Windows a junction, for folders only. `host.fileWrites`. */
   link?: (target: string, path: string) => Promise<void>;
+  /** The names directly in the folder `dir`, which must not be a link.
+   * `host.files`. */
+  listEntries?: (dir: string) => Promise<readonly string[]>;
   /** What the link at `path` names, or `null` when it is not a link.
    * `host.files`. */
   readLink?: (path: string) => Promise<string | null>;
@@ -848,6 +851,10 @@ export class HostService extends Service implements Host {
 
   link(target: string, path: string) {
     return this.files<void>("plugin_host_link", { target, path });
+  }
+
+  listEntries(dir: string) {
+    return this.files<string[]>("plugin_host_list_entries", { dir });
   }
 
   readLink(path: string) {

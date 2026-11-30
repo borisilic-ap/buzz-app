@@ -902,6 +902,7 @@ fn commands<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Sen
         host_files::writes::plugin_host_delete_private,
         host_files::writes::plugin_host_link,
         host_files::writes::plugin_host_read_link,
+        host_files::writes::plugin_host_list_entries,
         host_files::transcripts::plugin_host_read_file_page,
         private_folder::plugin_host_platform,
         private_folder::plugin_host_private_folder,
