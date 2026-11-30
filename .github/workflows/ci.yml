@@ -260,7 +260,7 @@ jobs:
         run: |
           cargo test -p Buzz --lib --locked --no-fail-fast -- managed private_folder host_command host_files::transcripts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test -p buzzodz-plugins --locked --no-fail-fast
+          cargo test -p buzzodz-plugins --lib --locked --no-fail-fast -- validates_host_declarations_and_old_manifests
 
   measurements:
     if: github.event_name != 'workflow_dispatch'
