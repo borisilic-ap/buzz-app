@@ -39,13 +39,11 @@ const STEPS: Readonly<Record<string, readonly string[]>> = {
   use: ["use"],
   adopt: ["adopt"],
   home: ["home"],
-  "rollout-stat": ["rollout-stat"],
-  "read-window": ["read-window"],
   login: ["login"],
   review: ["review"],
 };
 /** Starts `codex`, `app-server`, `install`, `use`, `adopt`, `home`,
- * `rollout-stat`, `read-window`, `login` and `review` as steps of `codex.sh`, which the manifest grants as `bash -c`; other
+ * `login` and `review` as steps of `codex.sh`, which the manifest grants as `bash -c`; other
  * processes start as declared. */
 export const withScript =
   (spawn: Spawn): Spawn =>

@@ -34,7 +34,7 @@ export function isNewer(a: string, b: string): boolean {
 }
 
 /**
- * `read-window` over bytes read from the window's start. `page` may run past
+ * The old `read-window` step over bytes read from the window's start. `page` may run past
  * `count`; `throughLine` takes the record holding the window's last byte
  * through its newline. `align` drops the first, possibly clipped, record and
  * reports its length as `skipped`.

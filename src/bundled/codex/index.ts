@@ -27,6 +27,10 @@ import { CODEX_ROUTES, HARNESS } from "./gateway";
 /** How often Buzz's copy of Codex looks for a new release. */
 const UPDATE_MS = 6 * 60 * 60_000;
 export const inject = ["agents", "host", "agentProtection"];
+/** A host file read, which only the desktop app has. */
+const unavailable = <T>(read: Promise<T> | undefined) =>
+  read ?? Promise.reject(new Error("Codex transcripts are desktop only"));
+
 export const apply: PluginModule["apply"] = (ctx) => {
   // Only the desktop app can start `codex`, and setup and file uploads run
   // `bash` and `base64`, which stock Windows lacks; no unusable type elsewhere.
@@ -182,8 +186,17 @@ export const apply: PluginModule["apply"] = (ctx) => {
     ProviderDialogBody,
     SettingsTab,
     ActivityTab,
-  } = createTabs(providerController, runtime, start, setup, (key) =>
-    ctx.agents.inspectExecution(key),
+  } = createTabs(
+    providerController,
+    runtime,
+    start,
+    {
+      stat: (path) => unavailable(ctx.host.stat?.(path)),
+      readFilePage: (path, from, to) =>
+        unavailable(ctx.host.readFilePage?.(path, from, to)),
+    },
+    setup,
+    (key) => ctx.agents.inspectExecution(key),
   );
   ctx.agents.register<Config>({
     mayRestartForBaseInstructions: ({ key, owner, relay }) =>
