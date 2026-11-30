@@ -292,15 +292,34 @@ pub(crate) async fn plugin_host_managed_install(
     if url.scheme() != "https" || !origins.contains(&url.origin().ascii_serialization()) {
         return Err("Host request origin is not declared".into());
     }
-    let binary = target(&root, &managed, &process.program, &install.version);
+    let client = crate::host_request::client(false)?;
+    install_release(
+        root,
+        managed,
+        process.program,
+        install.version,
+        install.sha256,
+        url,
+        client,
+    )
+    .await
+}
+
+/// Installs a checked release from `url` with `client`, or reuses the same
+/// bytes already there.
+async fn install_release(
+    root: PathBuf,
+    managed: ManagedCopy,
+    program: String,
+    version: String,
+    sha256: String,
+    url: reqwest::Url,
+    client: &reqwest::Client,
+) -> Result<&'static str, String> {
+    let binary = target(&root, &managed, &program, &version);
     let reuse = binary.clone();
-    let sha256 = install.sha256.clone();
-    let (root_for_check, managed_for_check, program, version) = (
-        root.clone(),
-        managed.clone(),
-        process.program.clone(),
-        install.version.clone(),
-    );
+    let expected = sha256.clone();
+    let (root_for_check, managed_for_check) = (root.clone(), managed.clone());
     let reused = tauri::async_runtime::spawn_blocking(move || {
         program_matches(
             &root_for_check,
@@ -308,7 +327,7 @@ pub(crate) async fn plugin_host_managed_install(
             &program,
             &version,
             &reuse,
-            &sha256,
+            &expected,
         )
     })
     .await
@@ -330,9 +349,9 @@ pub(crate) async fn plugin_host_managed_install(
         check(&walk, true)?;
     }
     let part = folder.join(format!(".part-{}", uuid::Uuid::new_v4().simple()));
-    let downloaded = download(url, &part).await;
+    let downloaded = download(client, url, &part).await;
     let result = match downloaded {
-        Ok(hash) if hash == install.sha256 => executable(&part)
+        Ok(hash) if hash == sha256 => executable(&part)
             .and_then(|()| std::fs::rename(&part, &binary))
             .map_err(|_| "Could not install the download".to_owned()),
         Ok(_) => Err("The download did not match its checksum".into()),
@@ -360,8 +379,12 @@ fn program_matches(
 }
 
 /// Streams `url` into `part`, returning its sha256.
-async fn download(url: reqwest::Url, part: &Path) -> Result<String, String> {
-    let response = crate::host_request::client(false)?
+async fn download(
+    client: &reqwest::Client,
+    url: reqwest::Url,
+    part: &Path,
+) -> Result<String, String> {
+    let response = client
         .get(url)
         .send()
         .await
@@ -721,6 +744,77 @@ mod tests {
             ),
             Err("The managed copy is a link".into())
         );
+    }
+
+    /// Serves `body` over plain HTTP to every request, until the test ends.
+    fn serve(body: Vec<u8>) -> reqwest::Url {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+        reqwest::Url::parse(&format!("http://{address}/release")).unwrap()
+    }
+
+    #[tokio::test]
+    async fn installs_switches_and_launches_a_release() {
+        // A small program this OS runs, as a release would ship it. A copied
+        // macOS system binary is killed for leaving its signed path.
+        let bytes = if cfg!(windows) {
+            std::fs::read(r"C:\Windows\System32\whoami.exe").unwrap()
+        } else {
+            b"#!/bin/sh\nexit 0\n".to_vec()
+        };
+        let sha256 = format!("{:x}", Sha256::digest(&bytes));
+        let url = serve(bytes);
+        let root = tempfile::tempdir().unwrap();
+        let client = reqwest::Client::new();
+        let install = |version: &str, sha256: &str| {
+            install_release(
+                root.path().to_owned(),
+                managed(None),
+                "agent".into(),
+                version.into(),
+                sha256.into(),
+                url.clone(),
+                &client,
+            )
+        };
+        assert_eq!(
+            install("1.0.0", &"0".repeat(64)).await,
+            Err("The download did not match its checksum".into())
+        );
+        let folder = root.path().join("1.0.0");
+        assert_eq!(
+            std::fs::read_dir(&folder).unwrap().count(),
+            0,
+            "no partial download is left"
+        );
+        assert_eq!(install("1.0.0", &sha256).await, Ok("installed"));
+        assert_eq!(install("1.0.0", &sha256).await, Ok("already-installed"));
+        assert_eq!(install("2.0.0", &sha256).await, Ok("installed"));
+        assert_eq!(install("3.0.0", &sha256).await, Ok("installed"));
+        let switched = switch(root.path(), &managed(None), "agent", "2.0.0", &[]).unwrap();
+        assert_eq!(switched.pruned, vec!["1.0.0".to_owned()]);
+        let switched = switch(root.path(), &managed(None), "agent", "3.0.0", &[]).unwrap();
+        assert_eq!(switched.previous.as_deref(), Some("2.0.0"));
+        assert!(switched.pruned.is_empty() && root.path().join("2.0.0").exists());
+        let launched = program(root.path(), &managed(None), "agent", "3.0.0").unwrap();
+        assert!(std::process::Command::new(launched)
+            .status()
+            .unwrap()
+            .success());
     }
 
     #[test]
