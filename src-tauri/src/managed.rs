@@ -108,7 +108,7 @@ fn check(path: &Path, folder: bool) -> Result<(), String> {
 }
 
 /// Symlinks everywhere, and on Windows also junctions and other reparse points.
-fn is_link(metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn is_link(metadata: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;

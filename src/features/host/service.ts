@@ -7,6 +7,15 @@ import { nativeIdentityEnabled } from "../identity/service";
 import type { SoloRegionBinding } from "../channel-navigation/solo-navigation-contract";
 import { repositoryFolders } from "../communities/repositories";
 
+export type HostListedFile = Readonly<{ path: string; mtimeMs: number }>;
+export type HostFileStat = Readonly<{
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  fileId: string;
+}>;
+export type HostPlatform = Readonly<{ os: string; arch: string }>;
+
 /** Versions of a managed process. `install` streams `url` (an https origin
  * the manifest declares) into its version folder, checking `sha256`; `use`
  * makes a version current under `lock` and prunes all but it, the previous,
@@ -261,13 +270,34 @@ export interface Host {
     path: string,
     options?: Readonly<{ cwd?: string }>,
   ) => Promise<Uint8Array>;
+  /** Files under `dir`, at any depth, whose names end in `suffix`, with
+   * their modification times; links are not followed. `host.files`. */
+  listFiles?: (
+    dir: string,
+    options: Readonly<{ suffix: string }>,
+  ) => Promise<readonly HostListedFile[]>;
+  /** A file's size, times and identity (which changes when the file is
+   * replaced). `host.files`. */
+  stat?: (path: string) => Promise<HostFileStat>;
+  /** Bytes `start` to `end` of a file, at most 32 MiB, with its size measured
+   * after the read. `host.files`. */
+  readFilePage?: (
+    path: string,
+    start: number,
+    end: number,
+  ) => Promise<Readonly<{ bytes: Uint8Array; size: number }>>;
+  /** Buzz's private folder `name` beside its data, created only the user can
+   * open; refuses one that is a link. `host.files`. */
+  privateFolder?: (name: string) => Promise<string>;
+  /** The host's OS and processor, as Rust names them (`macos`, `aarch64`). */
+  platform?: () => Promise<HostPlatform>;
+  /** Buzz's own copies of a manifest `managed` process: one folder per
+   * version under the OS data folder. Desktop only. */
+  managed?: HostManaged;
   /** `path`, absolute or `~/…`, as an absolute directory without symbolic
    * links, created if missing, for a plugin whose manifest declares
    * `host.files`. With `create: false`, a missing path or one that is not a
    * directory rejects instead. Desktop only. */
-  /** Buzz's own copies of a manifest `managed` process: one folder per
-   * version under the OS data folder. Desktop only. */
-  managed?: HostManaged;
   resolveDirectory?: (
     path: string,
     options?: Readonly<{ create?: boolean }>,
@@ -702,6 +732,56 @@ export class HostService extends Service implements Host {
       cwd: cwd ?? null,
     }).catch(rethrow);
     return new Uint8Array(data);
+  }
+
+  private files<T>(command: string, args: Record<string, unknown>) {
+    const owner = this.ctx.pluginOwner;
+    if (!owner || !isTauri())
+      return Promise.reject(
+        new Error("Files require an installed desktop plugin"),
+      );
+    return invoke<T>(command, {
+      id: owner.id,
+      revision: owner.revision,
+      ...args,
+    }).catch(rethrow);
+  }
+
+  listFiles(dir: string, { suffix }: Readonly<{ suffix: string }>) {
+    return this.files<HostListedFile[]>("plugin_host_list_files", {
+      dir,
+      suffix,
+    });
+  }
+
+  stat(path: string) {
+    return this.files<HostFileStat>("plugin_host_stat", { path });
+  }
+
+  async readFilePage(path: string, start: number, end: number) {
+    const data = new Uint8Array(
+      await this.files<ArrayBuffer>("plugin_host_read_file_page", {
+        path,
+        start,
+        end,
+      }),
+    );
+    // The host puts the size after the bytes, as 8 little-endian bytes.
+    const at = data.length - 8;
+    const size = Number(
+      new DataView(data.buffer, data.byteOffset + at, 8).getBigUint64(0, true),
+    );
+    return { bytes: data.subarray(0, at), size };
+  }
+
+  privateFolder(name: string) {
+    return this.files<string>("plugin_host_private_folder", { name });
+  }
+
+  platform() {
+    if (!isTauri())
+      return Promise.reject(new Error("The platform is desktop only"));
+    return invoke<HostPlatform>("plugin_host_platform").catch(rethrow);
   }
 
   get managed(): HostManaged {

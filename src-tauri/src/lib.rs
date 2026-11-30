@@ -49,6 +49,7 @@ mod host_process;
 mod host_request;
 mod managed;
 mod mesh_compute;
+mod private_folder;
 use mesh_compute::MeshHost;
 mod identity;
 mod native_mcp;
@@ -891,6 +892,11 @@ fn commands<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Sen
         managed::plugin_host_managed_use,
         managed::plugin_host_managed_lock,
         managed::plugin_host_managed_unlock,
+        host_files::transcripts::plugin_host_list_files,
+        host_files::transcripts::plugin_host_stat,
+        host_files::transcripts::plugin_host_read_file_page,
+        private_folder::plugin_host_platform,
+        private_folder::plugin_host_private_folder,
         plugin_host_process_bind_agent,
         plugin_host_process_tool_credential,
         plugin_host_process_write,

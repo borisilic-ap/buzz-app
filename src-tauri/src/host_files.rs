@@ -6,6 +6,8 @@ use crate::{with_manager, PluginManager};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod transcripts;
+
 /// The largest file a plugin reads: the community's upload limit.
 const MAX_READ_BYTES: u64 = 50 * 1024 * 1024;
 /// How long a read may take, as on a stalled network share, before its caller
