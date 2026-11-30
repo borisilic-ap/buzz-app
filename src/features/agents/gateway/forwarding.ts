@@ -147,26 +147,6 @@ const hosts = (list: string) => list.split(/[\s,]+/).filter(Boolean);
  * reaches without a proxy, set as both of its names. */
 export const noProxy = (lists: readonly string[]) =>
   [...new Set([...lists.flatMap(hosts), ...LOOPBACK])].join(",");
-/** `Inherited` from a reader's output: NO_PROXY, then no_proxy, base64, one
- * per line, then `proxied` or `direct`. */
-export function parseInherited(stdout: string): Inherited {
-  const [upper, lower, proxy] = stdout.split("\n");
-  if (
-    upper === undefined ||
-    lower === undefined ||
-    (proxy !== "proxied" && proxy !== "direct")
-  )
-    throw new Error("The proxy exceptions are unreadable");
-  return {
-    lists: [decode(upper), decode(lower)],
-    proxied: proxy === "proxied",
-  };
-}
-const decode = (line: string) =>
-  new TextDecoder().decode(
-    Uint8Array.from(atob(line), (char) => char.charCodeAt(0)),
-  );
-
 export const FORWARDING_PROTECTED =
   "Protected agents can't run through the agent gateway yet, so this turn didn't run.";
 

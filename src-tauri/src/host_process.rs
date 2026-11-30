@@ -1056,6 +1056,70 @@ pub(crate) async fn plugin_host_env_present<R: tauri::Runtime>(
     {
         return Err("The variable is not declared".into());
     }
+    let command = spawn_environment(&app, &declared, &revision, env_agent.as_deref()).await?;
+    let set = |value: Option<&OsStr>| value.is_some_and(|value| !value.is_empty());
+    Ok(set(inherited(&command, &name).as_deref()))
+}
+
+/// A declared process's NO_PROXY and no_proxy, empty where unset, and whether
+/// it would start with a proxy, whose value (it may hold a password) is never
+/// returned.
+#[tauri::command]
+pub(crate) async fn plugin_host_proxy_environment<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    manager: tauri::State<'_, PluginManager>,
+    id: String,
+    revision: String,
+    process_id: String,
+    env_agent: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let lookup = revision.clone();
+    let declared = with_manager(manager, move |manager| {
+        declared_process(&manager, &id, &lookup, &process_id)
+    })
+    .await?;
+    let command = spawn_environment(&app, &declared, &revision, env_agent.as_deref()).await?;
+    let value = |name: &str| {
+        inherited(&command, name)
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let proxied = [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ]
+    .iter()
+    .any(|name| !value(name).is_empty());
+    Ok(serde_json::json!({
+        "lists": [value("NO_PROXY"), value("no_proxy")],
+        "proxied": proxied,
+    }))
+}
+
+/// A variable as a process started with `command`'s environment gets it.
+fn inherited(command: &Command, name: &str) -> Option<std::ffi::OsString> {
+    match command
+        .as_std()
+        .get_envs()
+        .find(|(key, _)| *key == OsStr::new(name))
+    {
+        Some((_, value)) => value.map(OsStr::to_owned),
+        None => std::env::var_os(name),
+    }
+}
+
+/// A command with the environment `declared` would spawn with, as
+/// `plugin_host_process_spawn` builds it.
+async fn spawn_environment<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    declared: &HostProcess,
+    revision: &str,
+    env_agent: Option<&str>,
+) -> Result<Command, String> {
     load_login_shell_environment().await;
     // Only a process that gets the agent lists checks them.
     let secrets = [crate::agent_env::SECRET.to_owned()];
@@ -1064,16 +1128,16 @@ pub(crate) async fn plugin_host_env_present<R: tauri::Runtime>(
             &app.state(),
             &app.state(),
             &secrets,
-            env_agent.as_deref(),
-            &declared,
-            &revision,
+            env_agent,
+            declared,
+            revision,
             false,
         )
         .await?
     } else {
         Default::default()
     };
-    let mut command = Command::new("buzz-env-present");
+    let mut command = Command::new("buzz-environment");
     set_environment(
         &mut command,
         login_shell_environment(),
@@ -1082,17 +1146,7 @@ pub(crate) async fn plugin_host_env_present<R: tauri::Runtime>(
         &HashMap::new(),
         &app.package_info().version.to_string(),
     )?;
-    let set = |value: Option<&OsStr>| value.is_some_and(|value| !value.is_empty());
-    Ok(
-        match command
-            .as_std()
-            .get_envs()
-            .find(|(key, _)| *key == OsStr::new(&name))
-        {
-            Some((_, value)) => set(value),
-            None => set(std::env::var_os(&name).as_deref()),
-        },
-    )
+    Ok(command)
 }
 
 pub(crate) fn declared_process(

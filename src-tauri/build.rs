@@ -219,6 +219,7 @@ fn main() {
             "plugin_host_platform",
             "plugin_host_private_folder",
             "plugin_host_env_present",
+            "plugin_host_proxy_environment",
             "plugin_host_process_write",
             "plugin_host_process_kill",
             "plugin_host_process_bind_agent",

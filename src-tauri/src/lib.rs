@@ -898,6 +898,7 @@ fn commands<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Sen
         private_folder::plugin_host_platform,
         private_folder::plugin_host_private_folder,
         host_process::plugin_host_env_present,
+        host_process::plugin_host_proxy_environment,
         plugin_host_process_bind_agent,
         plugin_host_process_tool_credential,
         plugin_host_process_write,

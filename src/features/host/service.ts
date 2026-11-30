@@ -2,6 +2,7 @@ import { runtimePerformance } from "../developer/runtime-performance";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { Service, type Context } from "@deepseek-ai/cordis";
 import type {} from "../../plugins/api";
+import type { Inherited } from "../agents/gateway/forwarding";
 import { writeClipboardText } from "../../shared/clipboard";
 import { nativeIdentityEnabled } from "../identity/service";
 import type { SoloRegionBinding } from "../channel-navigation/solo-navigation-contract";
@@ -297,6 +298,13 @@ export interface Host {
     name: string,
     options?: Readonly<{ envAgent?: string }>,
   ) => Promise<boolean>;
+  /** NO_PROXY and no_proxy, empty where unset, as the process would start
+   * with them, and whether it would start with a proxy, whose value (it may
+   * hold a password) is never read. */
+  proxyEnvironment?: (
+    processId: string,
+    options?: Readonly<{ envAgent?: string }>,
+  ) => Promise<Inherited>;
   /** The host's OS and processor, as Rust names them (`macos`, `aarch64`). */
   platform?: () => Promise<HostPlatform>;
   /** Buzz's own copies of a manifest `managed` process: one folder per
@@ -794,6 +802,16 @@ export class HostService extends Service implements Host {
     return this.files<boolean>("plugin_host_env_present", {
       processId,
       name,
+      ...(envAgent && { envAgent }),
+    });
+  }
+
+  proxyEnvironment(
+    processId: string,
+    { envAgent }: Readonly<{ envAgent?: string }> = {},
+  ) {
+    return this.files<Inherited>("plugin_host_proxy_environment", {
+      processId,
       ...(envAgent && { envAgent }),
     });
   }
