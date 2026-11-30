@@ -129,12 +129,16 @@ export type AcpHooks = Readonly<{
   ): Record<string, unknown>;
   /** The names of the servers the harness's own config has, which win over
    * an agent's server of the same name. */
-  inheritedServers?(process: AcpProcess): Promise<readonly string[]>;
+  inheritedServers?(
+    process: AcpProcess,
+    untimed?: boolean,
+  ): Promise<readonly string[]>;
   /** Turns off servers from the harness's own config in a new session. */
   disableInherited?(
     process: AcpProcess,
     sessionId: string,
     names: readonly string[],
+    untimed?: boolean,
   ): Promise<void>;
   /** Appends `text` to a new session's system prompt; a throw closes it.
    * Without it, ACP's `systemPrompt` carries it when advertised, else it

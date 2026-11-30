@@ -1097,6 +1097,49 @@ describe("resuming a saved session", () => {
     await untimed;
   });
 
+  it("keeps goose's MCP steps untimed in an untimed open, so a stall in them never stops the harness", async () => {
+    vi.useFakeTimers();
+    const mcp = {
+      servers: [{ name: "probe", command: "probe" }],
+      disabledInherited: ["native"],
+    };
+    // The fake harness never answers goose's extension requests.
+    const listing = await start(
+      fakeHarness(),
+      {},
+      {
+        ...HOOKS,
+        inheritedServers: async (process, untimed) =>
+          (await GOOSE.inheritedServers?.(process, untimed)) ?? [],
+      },
+    );
+    const removing = await start(
+      fakeHarness(),
+      {},
+      {
+        ...HOOKS,
+        inheritedServers: async () => ["native"],
+        disableInherited: async (...args) => GOOSE.disableInherited?.(...args),
+      },
+    );
+    // Neither is ever answered: the harness stopping later ends them.
+    const untimed = Promise.allSettled(
+      [listing, removing].map((acp) =>
+        acp.open({ cwd: "/work", systemPrompt: "", untimed: true, mcp }),
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS * 2);
+    expect(listing.running).toBe(true);
+    expect(removing.running).toBe(true);
+    // Timed, the same stall stops it.
+    for (const acp of [listing, removing])
+      void acp.open({ cwd: "/work", systemPrompt: "", mcp }).catch(() => {});
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS * 2);
+    expect(listing.running).toBe(false);
+    expect(removing.running).toBe(false);
+    await untimed;
+  });
+
   it("waits for the harness to acknowledge a close before loading it again", async () => {
     const harness = fakeHarness({
       capabilities: { ...LOADS, sessionCapabilities: {} },

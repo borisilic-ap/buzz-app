@@ -101,11 +101,12 @@ export const GOOSE_RESERVED = [
 /** The extensions in goose's own config, which `enabled` says it loads. */
 export async function configExtensions(
   goose: Pick<AcpProcess, "request">,
+  untimed?: boolean,
 ): Promise<readonly Readonly<{ configKey: string; enabled: boolean }>[]> {
   const { extensions } = (await goose.request(
     "_goose/unstable/config/extensions/list",
     {},
-    REQUEST_TIMEOUT_MS,
+    untimed ? undefined : REQUEST_TIMEOUT_MS,
   )) as { extensions?: { configKey?: unknown; enabled?: unknown }[] };
   return (extensions ?? []).flatMap((e) =>
     typeof e.configKey === "string"
@@ -172,16 +173,16 @@ export const GOOSE: AcpHooks = {
     // Indexed by goose, so `session/list` finds the session by them.
     ...(tags ? { tags } : {}),
   }),
-  inheritedServers: async (goose) => [
+  inheritedServers: async (goose, untimed) => [
     ...GOOSE_RESERVED,
-    ...(await configExtensions(goose)).map((e) => e.configKey),
+    ...(await configExtensions(goose, untimed)).map((e) => e.configKey),
   ],
-  disableInherited: async (goose, sessionId, names) => {
+  disableInherited: async (goose, sessionId, names, untimed) => {
     for (const extensionKey of names)
       await goose.request(
         "_goose/unstable/session/extensions/remove",
         { sessionId, extensionKey },
-        REQUEST_TIMEOUT_MS,
+        untimed ? undefined : REQUEST_TIMEOUT_MS,
       );
   },
   // Appended under goose's own prompt, which carries each extension's

@@ -365,7 +365,7 @@ export class AcpProcess {
         !launch.mcp.strict &&
         (launch.mcp.servers.length || launch.mcp.disabledInherited.length) &&
         hooks.inheritedServers
-          ? new Set(await hooks.inheritedServers(this))
+          ? new Set(await hooks.inheritedServers(this, launch.untimed))
           : new Set<string>();
       const own =
         launch.mcp && !launch.mcp.strict
@@ -445,7 +445,7 @@ export class AcpProcess {
         );
       // A loaded session kept the ones it turned off when it was new.
       if (load === undefined && off.length && hooks.disableInherited)
-        await hooks.disableInherited(this, sessionId, off);
+        await hooks.disableInherited(this, sessionId, off, launch.untimed);
     } catch (error) {
       void this.close(session);
       throw error;
