@@ -138,7 +138,7 @@ async fn declared(
     process_id: &str,
 ) -> Result<Declared, String> {
     let (id, revision, process_id) = (id.to_owned(), revision.to_owned(), process_id.to_owned());
-    let (process, grants) = with_manager(manager.clone(), move |manager| {
+    let (process, grants, declared) = with_manager(manager.clone(), move |manager| {
         let grants = manager.host_grants(&id, &revision)?;
         let process = grants
             .processes
@@ -146,12 +146,21 @@ async fn declared(
             .find(|process| process.id == process_id)
             .cloned()
             .ok_or("Process is not declared")?;
-        Ok((process, grants))
+        // Every installed plugin's pins, enabled or not: one may launch a
+        // copy another plugin's switch would otherwise prune.
+        let declared: Vec<HostProcess> = manager
+            .catalog()?
+            .plugins
+            .into_iter()
+            .filter_map(|plugin| plugin.manifest.host)
+            .flat_map(|host| host.processes)
+            .collect();
+        Ok((process, grants, declared))
     })
     .await?;
     let managed = process.managed.clone().ok_or("Process is not managed")?;
     let root = root(&managed.dir)?;
-    let pins = pinned(&root, grants.processes.iter());
+    let pins = pinned(&root, declared.iter());
     Ok(Declared {
         process,
         managed,
@@ -166,7 +175,7 @@ struct Declared {
     managed: ManagedCopy,
     root: PathBuf,
     origins: Vec<String>,
-    /// Versions the plugin's own pinned artifacts live in.
+    /// Versions installed plugins' pinned artifacts live in.
     pins: Vec<String>,
 }
 
