@@ -11,6 +11,8 @@ export type MembershipSnapshot = Readonly<{
   status: "idle" | "loading" | "ready" | "error";
   members: readonly Member[] | null;
   role?: Role;
+  /** The viewer's own roster entry, with its grants. */
+  self?: Member;
   refreshing: boolean;
   error?: string;
 }>;
@@ -88,6 +90,7 @@ export function createCommunityMembership(relay: RelayData) {
       status: retained ? "ready" : "loading",
       members: retained,
       ...(value.role ? { role: value.role } : {}),
+      ...(value.self ? { self: value.self } : {}),
       refreshing: true,
     });
     try {
@@ -104,13 +107,13 @@ export function createCommunityMembership(relay: RelayData) {
       )[0];
       const members = latest ? membersFromSnapshot(latest, author) : null;
       if (owner.signal.aborted || capturedKey !== key) return;
-      const role = members?.find(
+      const self = members?.find(
         (member) => member.pubkey === connection.viewer,
-      )?.role;
+      );
       publish({
         status: "ready",
         members,
-        ...(role ? { role } : {}),
+        ...(self ? { role: self.role, self } : {}),
         refreshing: false,
       });
     } catch (reason) {
@@ -128,6 +131,7 @@ export function createCommunityMembership(relay: RelayData) {
         status: retained ? "ready" : "error",
         members: retained,
         ...(value.role ? { role: value.role } : {}),
+        ...(value.self ? { self: value.self } : {}),
         refreshing: false,
         error: `Could not load members: ${message(reason)}`,
       });

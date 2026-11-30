@@ -47,10 +47,24 @@ afterEach(() => {
 
 it("reads roles only from the relay-signed member list", () => {
   expect(membersFromSnapshot(snapshot(roster), relayKey)).toEqual([
-    { pubkey: owner, role: "owner" },
-    { pubkey: admin, role: "admin" },
-    { pubkey: member, role: "member" },
+    { pubkey: owner, role: "owner", grants: [] },
+    { pubkey: admin, role: "admin", grants: [] },
+    { pubkey: member, role: "member", grants: [] },
   ]);
+  // Grants attach only to listed members, once each, with well-formed names.
+  expect(
+    membersFromSnapshot(
+      snapshot([
+        ...roster,
+        ["grant", member, "maintainer"],
+        ["grant", member, "maintainer"],
+        ["grant", member, "moderator"],
+        ["grant", "3".repeat(64), "maintainer"],
+        ["grant", admin, "Not A Grant"],
+      ]),
+      relayKey,
+    ).map(({ grants }) => grants),
+  ).toEqual([[], [], ["maintainer", "moderator"]]);
   expect(() =>
     membersFromSnapshot(snapshot(roster, owner), relayKey),
   ).toThrow();
@@ -66,9 +80,14 @@ it("reads roles only from the relay-signed member list", () => {
 });
 
 it("offers only actions the relay permission matrix allows", () => {
-  const m = (role: "owner" | "admin" | "member") => ({ pubkey: member, role });
+  const m = (role: "owner" | "admin" | "member", grants: string[] = []) => ({
+    pubkey: member,
+    role,
+    grants,
+  });
   expect(allowedActions("owner", m("member"), false)).toEqual([
     "promote",
+    "appoint-maintainer",
     "remove",
   ]);
   expect(allowedActions("owner", m("admin"), false)).toEqual([
@@ -77,7 +96,14 @@ it("offers only actions the relay permission matrix allows", () => {
   ]);
   expect(allowedActions("owner", m("owner"), false)).toEqual([]);
   expect(allowedActions("owner", m("admin"), true)).toEqual([]);
-  expect(allowedActions("admin", m("member"), false)).toEqual(["remove"]);
+  expect(allowedActions("admin", m("member"), false)).toEqual([
+    "appoint-maintainer",
+    "remove",
+  ]);
+  expect(allowedActions("admin", m("member", ["maintainer"]), false)).toEqual([
+    "remove-maintainer",
+    "remove",
+  ]);
   expect(allowedActions("admin", m("admin"), false)).toEqual([]);
   expect(allowedActions("member", m("member"), false)).toEqual([]);
   expect(allowedActions(undefined, m("member"), false)).toEqual([]);
@@ -272,6 +298,61 @@ it("confirms member removal and shows the relay's refusal", async () => {
   expect(calls.find((c) => c.route === "member")?.body).toEqual({
     action: "remove",
     pubkey: member,
+  });
+});
+
+it("lets an admin appoint a maintainer and limit channel creation", async () => {
+  const user = userEvent.setup();
+  let creation = "members";
+  const calls = broker({
+    member: () => Response.json({ accepted: true }),
+    settings: (body) => {
+      creation = (body as { channel_creation: string }).channel_creation;
+      return Response.json({ accepted: true });
+    },
+    "icon-info": () => Response.json({ channel_creation: creation }),
+  });
+  const { relay: data, read } = relay(admin);
+  render(<CommunityAdmin relay={data} active={() => true} />);
+  // Admins act on ordinary members only.
+  const [actions] = await screen.findAllByRole("button", {
+    name: /^Actions for /,
+  });
+  await user.click(actions as HTMLElement);
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Make maintainer" }),
+  );
+  read.mockResolvedValue([
+    snapshot([...roster, ["grant", member, "maintainer"]]),
+  ]);
+  await user.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", {
+      name: "Make maintainer",
+    }),
+  );
+  expect(calls.find((c) => c.route === "member")?.body).toEqual({
+    action: "grant",
+    pubkey: member,
+    grant: "maintainer",
+    enabled: true,
+  });
+  expect(await screen.findByText(/Member · Maintainer/)).toBeVisible();
+
+  const choice = screen.getByRole("button", {
+    name: "Choose who can create channels",
+  });
+  await waitFor(() => expect(choice).toHaveTextContent("Everyone"));
+  await user.click(choice);
+  await user.click(
+    await screen.findByRole("menuitemradio", {
+      name: "Maintainers and admins",
+    }),
+  );
+  await waitFor(() =>
+    expect(choice).toHaveTextContent("Maintainers and admins"),
+  );
+  expect(calls.find((c) => c.route === "settings")?.body).toEqual({
+    channel_creation: "maintainers",
   });
 });
 

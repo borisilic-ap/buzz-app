@@ -470,7 +470,7 @@ fn validate_event(community: &str, event: &EventTemplate) -> Result<()> {
         if !valid_pin_command(event) {
             return Err("Invalid pin command".into());
         }
-    } else if matches!(event.kind, 9030..=9032) {
+    } else if matches!(event.kind, 9030..=9032 | 9034 | 9037) {
         if !valid_member_command(event) {
             return Err("Invalid member change".into());
         }
@@ -483,15 +483,27 @@ fn validate_event(community: &str, event: &EventTemplate) -> Result<()> {
     Ok(())
 }
 
-/** Match the broker's NIP-43 member command shape (`memberCommand` in
- * `src/features/communities/admin-protocol.ts`); the relay decides authority. */
+/** Match the broker's community admin command shapes (`memberCommand` and
+ * `communitySettingsCommand` in `src/features/communities/admin-protocol.ts`);
+ * the relay decides authority. */
 fn valid_member_command(event: &EventTemplate) -> bool {
     let target = |tag: &[String]| matches!(tag, [name, key] if name == "p" && hex_key(key));
     let role = |tag: &[String]| matches!(tag, [name, role] if name == "role" && (role == "admin" || role == "member"));
+    let grant = |tag: &[String]| {
+        matches!(tag, [name, grant, enabled] if name == "grant"
+            && matches!(grant.as_str(), "maintainer" | "moderator")
+            && matches!(enabled.as_str(), "true" | "false"))
+    };
+    let creation = |tag: &[String]| {
+        matches!(tag, [name, value] if name == "channel_creation"
+            && matches!(value.as_str(), "members" | "maintainers"))
+    };
     event.content.is_empty()
         && match (event.kind, event.tags.as_slice()) {
             (9031, [p]) => target(p),
             (9030 | 9032, [p, r]) => target(p) && role(r),
+            (9034, [p, g]) => target(p) && grant(g),
+            (9037, [c]) => creation(c),
             _ => false,
         }
 }

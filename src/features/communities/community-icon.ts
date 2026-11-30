@@ -50,11 +50,11 @@ export function communityIcon(value: unknown): string | undefined {
   return undefined;
 }
 
-/** Existing optional NIP-11 discovery, without join policy or a relay session. */
-export async function fetchCommunityPresentation(
+/** Public NIP-11 discovery, without join policy or a relay session. */
+export async function readPublicRelayInfo(
   id: string,
   signal: AbortSignal,
-) {
+): Promise<Record<string, unknown>> {
   const bounded = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
   let info: unknown;
   if (nativeIdentityEnabled()) info = await nativeRelayInfo(id, bounded);
@@ -69,6 +69,15 @@ export async function fetchCommunityPresentation(
   }
   if (!info || typeof info !== "object" || Array.isArray(info))
     throw new Error("Community information unavailable");
+  return info as Record<string, unknown>;
+}
+
+/** Existing optional NIP-11 presentation. */
+export async function fetchCommunityPresentation(
+  id: string,
+  signal: AbortSignal,
+) {
+  const info = await readPublicRelayInfo(id, signal);
   return {
     publishedName: publishedCommunityName(
       "name" in info ? info.name : undefined,

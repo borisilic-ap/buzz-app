@@ -4,12 +4,18 @@ import type { EventData, ReadFilter } from "../relay/events";
 import type { ReadOptions } from "../relay/reader";
 
 export type Role = "owner" | "admin" | "member";
-export type Member = { pubkey: string; role: Role };
+/** A community grant held independently of `role`, such as `maintainer`. */
+export type Grant = string;
+export type Member = { pubkey: string; role: Role; grants: readonly Grant[] };
 
 export const MEMBERSHIP_KIND = 13534;
+export const MAINTAINER: Grant = "maintainer";
 const ROLES: readonly string[] = ["owner", "admin", "member"];
+const GRANT = /^[a-z][a-z0-9_-]{0,31}$/;
 
-/** Members from the relay-signed snapshot (`["member", pubkey, role]` tags). */
+/** Members from the relay-signed snapshot (`["member", pubkey, role]` tags),
+ * with the grants its `["grant", pubkey, name]` tags give them. A snapshot an
+ * older relay wrote carries no grant tags, so its members hold none. */
 export function membersFromSnapshot(
   event: EventData,
   relayAuthor: string,
@@ -24,7 +30,13 @@ export function membersFromSnapshot(
     members.set(pubkey, {
       pubkey,
       role: role && ROLES.includes(role) ? (role as Role) : "member",
+      grants: [],
     });
+  }
+  for (const [name, pubkey, grant] of event.tags) {
+    const member = name === "grant" && pubkey ? members.get(pubkey) : undefined;
+    if (member && grant && GRANT.test(grant) && !member.grants.includes(grant))
+      member.grants = [...member.grants, grant];
   }
   return [...members.values()];
 }
@@ -60,3 +72,8 @@ export async function readRoster(
 
 export const managesCommunity = (role: Role | undefined) =>
   role === "owner" || role === "admin";
+
+/** Owners, admins and maintainers create shared channels and mark official ones. */
+export const maintainsCommunity = (member: Member | undefined) =>
+  !!member &&
+  (managesCommunity(member.role) || member.grants.includes(MAINTAINER));

@@ -6,9 +6,14 @@ import {
   parsePastedInvite,
   pastedInviteError,
 } from "../../features/communities/invite-link";
-import type { Member, Role } from "../../features/communities/roster";
+import {
+  MAINTAINER,
+  type Member,
+  type Role,
+} from "../../features/communities/roster";
 
 export {
+  MAINTAINER,
   MEMBERSHIP_KIND,
   membersFromSnapshot,
   type Member,
@@ -40,19 +45,40 @@ export type InvitePage = {
 };
 export type MemberChange =
   | { action: "add" | "role"; pubkey: string; role: "admin" | "member" }
-  | { action: "remove"; pubkey: string };
+  | { action: "remove"; pubkey: string }
+  | { action: "grant"; pubkey: string; grant: string; enabled: boolean };
 
-export type Action = "promote" | "demote" | "remove";
-/** Actions the relay's permission matrix would allow `actor` to take on `target`. */
+export type Action =
+  | "promote"
+  | "demote"
+  | "appoint-maintainer"
+  | "remove-maintainer"
+  | "remove";
+/** Actions the relay's permission matrix would allow `actor` to take on
+ * `target`. Owners and admins appoint maintainers among ordinary members;
+ * owners and admins already hold everything a maintainer can do. */
 export function allowedActions(
   actor: Role | undefined,
   target: Member,
   self: boolean,
 ): Action[] {
   if (self || target.role === "owner") return [];
-  if (actor === "admin") return target.role === "member" ? ["remove"] : [];
-  if (actor !== "owner") return [];
-  return [target.role === "admin" ? "demote" : "promote", "remove"];
+  if (actor !== "owner" && actor !== "admin") return [];
+  const maintainer: Action[] =
+    target.role === "member"
+      ? [
+          target.grants.includes(MAINTAINER)
+            ? "remove-maintainer"
+            : "appoint-maintainer",
+        ]
+      : [];
+  if (actor === "admin")
+    return target.role === "member" ? [...maintainer, "remove"] : [];
+  return [
+    target.role === "admin" ? "demote" : "promote",
+    ...maintainer,
+    "remove",
+  ];
 }
 
 export const mintInvite = (

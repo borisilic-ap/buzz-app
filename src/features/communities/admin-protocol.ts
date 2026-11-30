@@ -6,7 +6,15 @@ const MAX_TTL = 30 * 24 * 60 * 60;
 const MAX_USES = 10_000;
 const ROLES = ["admin", "member"];
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const KINDS: Record<string, number> = { add: 9030, remove: 9031, role: 9032 };
+const GRANTS = ["maintainer", "moderator"];
+const CHANNEL_CREATION = ["members", "maintainers"];
+const KINDS: Record<string, number> = {
+  add: 9030,
+  remove: 9031,
+  role: 9032,
+  grant: 9034,
+};
+export const COMMUNITY_SETTINGS_KIND = 9037;
 
 /** Normalized `POST /api/invites` body; unknown fields are dropped. */
 export function inviteRequest(value: unknown) {
@@ -70,15 +78,17 @@ export function revokeRequest(value: unknown) {
   throw new Error("Invalid revoke request");
 }
 
-/** Unsigned NIP-43 add/remove/role command for one member. */
+/** Unsigned NIP-43 add/remove/role command, or kind 9034 grant change, for one member. */
 export function memberCommand(
   value: unknown,
   now = Math.floor(Date.now() / 1000),
 ) {
-  const { action, pubkey, role } = (value ?? {}) as {
+  const { action, pubkey, role, grant, enabled } = (value ?? {}) as {
     action?: unknown;
     pubkey?: unknown;
     role?: unknown;
+    grant?: unknown;
+    enabled?: unknown;
   };
   const kind =
     typeof action === "string" && Object.hasOwn(KINDS, action)
@@ -86,6 +96,24 @@ export function memberCommand(
       : undefined;
   if (!kind || typeof pubkey !== "string" || !/^[0-9a-f]{64}$/.test(pubkey))
     throw new Error("Invalid member change");
+  if (action === "grant") {
+    if (
+      role !== undefined ||
+      typeof grant !== "string" ||
+      !GRANTS.includes(grant) ||
+      typeof enabled !== "boolean"
+    )
+      throw new Error("Invalid member grant");
+    return {
+      kind,
+      content: "",
+      created_at: now,
+      tags: [
+        ["p", pubkey],
+        ["grant", grant, String(enabled)],
+      ],
+    };
+  }
   if (
     action === "remove"
       ? role !== undefined
@@ -100,6 +128,28 @@ export function memberCommand(
       ["p", pubkey],
       ...(typeof role === "string" ? [["role", role]] : []),
     ],
+  };
+}
+
+/** Unsigned kind 9037 community settings command. */
+export function communitySettingsCommand(
+  value: unknown,
+  now = Math.floor(Date.now() / 1000),
+) {
+  const { channel_creation: creation, ...rest } = (value ?? {}) as {
+    channel_creation?: unknown;
+  };
+  if (
+    Object.keys(rest).length ||
+    typeof creation !== "string" ||
+    !CHANNEL_CREATION.includes(creation)
+  )
+    throw new Error("Invalid community settings");
+  return {
+    kind: COMMUNITY_SETTINGS_KIND,
+    content: "",
+    created_at: now,
+    tags: [["channel_creation", creation]],
   };
 }
 

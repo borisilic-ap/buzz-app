@@ -184,6 +184,10 @@ fn member_commands_sign_only_the_broker_shape() {
         command(9031, "", &[p]),
         command(9032, "", &[p, &["role", "admin"]]),
         command(9032, "", &[p, &["role", "member"]]),
+        command(9034, "", &[p, &["grant", "maintainer", "true"]]),
+        command(9034, "", &[p, &["grant", "moderator", "false"]]),
+        command(9037, "", &[&["channel_creation", "maintainers"]]),
+        command(9037, "", &[&["channel_creation", "members"]]),
     ] {
         assert!(validate_event("https://relay.test", &accepted).is_ok());
     }
@@ -204,6 +208,13 @@ fn member_commands_sign_only_the_broker_shape() {
         command(9031, "", &[&["role", "member"], p]),
         command(9030, "", &[p, &["role", "member"], &["h", "channel"]]),
         command(9031, "", &[]),
+        // Grants name a known grant and an explicit state.
+        command(9034, "", &[p, &["grant", "owner", "true"]]),
+        command(9034, "", &[p, &["grant", "maintainer"]]),
+        command(9034, "", &[p, &["grant", "maintainer", "yes"]]),
+        command(9034, "", &[p]),
+        command(9037, "", &[&["channel_creation", "anyone"]]),
+        command(9037, "", &[&["channel_creation", "members"], p]),
         // Workspace profile edits stay outside this surface.
         command(9033, "", &[]),
     ] {

@@ -314,7 +314,7 @@ it("offers a native admin only member removal and surfaces the relay's refusal",
   await user.click(actions(member) as HTMLElement);
   expect(
     (await screen.findAllByRole("menuitem")).map((item) => item.textContent),
-  ).toEqual(["Remove"]);
+  ).toEqual(["Make maintainer", "Remove"]);
   await user.click(screen.getByRole("menuitem", { name: "Remove" }));
   await user.click(
     within(await screen.findByRole("alertdialog")).getByRole("button", {
@@ -436,7 +436,11 @@ it("still mints invite links natively", async () => {
   expect(
     vi
       .mocked(invoke)
-      .mock.calls.filter(([command]) => command === "relay_http"),
+      .mock.calls.filter(
+        ([command, args]) =>
+          command === "relay_http" &&
+          (args as { path?: string }).path === "/api/invites",
+      ),
   ).toHaveLength(1);
   expect(fetch).not.toHaveBeenCalled();
 });
