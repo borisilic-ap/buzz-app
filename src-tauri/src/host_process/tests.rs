@@ -473,14 +473,15 @@ fn a_bundled_program_runs_from_the_app_bin_never_path() {
         program_path(
             &process(true),
             || Some(PathBuf::from("/app/resources")),
-            path
+            path,
+            None
         )
         .unwrap(),
         PathBuf::from("/app/resources/bin/goose-acp")
     );
-    assert!(program_path(&process(true), || None, path).is_err());
+    assert!(program_path(&process(true), || None, path, None).is_err());
     // Only a bundled program asks for the resources.
-    assert!(program_path(&process(false), || unreachable!(), path).is_ok());
+    assert!(program_path(&process(false), || unreachable!(), path, None).is_ok());
 }
 
 #[cfg(target_os = "linux")]
@@ -497,7 +498,7 @@ async fn on_linux_the_plugins_path_picks_a_path_program() {
     let declared: HostProcess =
         serde_json::from_value(serde_json::json!({ "id": "tool", "program": "tool" })).unwrap();
     let path = composed.path().as_os_str();
-    let mut command = Command::new(program_path(&declared, || unreachable!(), path).unwrap());
+    let mut command = Command::new(program_path(&declared, || unreachable!(), path, None).unwrap());
     set_environment(
         &mut command,
         &[],
@@ -654,6 +655,16 @@ fn protected_launch_refuses_path_programs_and_preserves_bundled_resolution() {
 }
 
 #[test]
+fn protected_launch_refuses_a_managed_copy() {
+    let store = tempfile::tempdir().unwrap();
+    let process: HostProcess = serde_json::from_value(serde_json::json!({
+        "id": "agent", "program": "agent", "managed": {"dir": "agent"}
+    }))
+    .unwrap();
+    assert!(protected_program_path(&process, || unreachable!(), store.path()).is_err());
+}
+
+#[test]
 #[cfg(unix)]
 fn artifact_program_requires_exact_executable_and_sibling_bytes() {
     use sha2::{Digest, Sha256};
@@ -675,20 +686,20 @@ fn artifact_program_requires_exact_executable_and_sibling_bytes() {
     }))
     .unwrap();
     assert_eq!(
-        program_path(&process, || unreachable!(), OsStr::new("")),
+        program_path(&process, || unreachable!(), OsStr::new(""), None),
         Ok(executable.clone())
     );
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(program_path(&process, || unreachable!(), OsStr::new("")).is_err());
+    assert!(program_path(&process, || unreachable!(), OsStr::new(""), None).is_err());
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(&sibling, "changed").unwrap();
-    assert!(program_path(&process, || unreachable!(), OsStr::new("")).is_err());
+    assert!(program_path(&process, || unreachable!(), OsStr::new(""), None).is_err());
     std::fs::write(&sibling, "original").unwrap();
     std::fs::remove_file(&executable).unwrap();
     let target = root.join("actual");
     std::fs::write(&target, "#!/bin/sh\nexit 0\n").unwrap();
     symlink(&target, &executable).unwrap();
-    assert!(program_path(&process, || unreachable!(), OsStr::new("")).is_err());
+    assert!(program_path(&process, || unreachable!(), OsStr::new(""), None).is_err());
 }
 
 #[test]

@@ -414,6 +414,7 @@ pub(crate) async fn plugin_host_process_spawn<R: tauri::Runtime>(
     protected_agent: Option<ProtectedAgent>,
     secrets: Option<Vec<String>>,
     env_agent: Option<String>,
+    version: Option<String>,
 ) -> Result<u64, String> {
     // Any plugin process with either ID conservatively blocks managed deletion
     // app-wide, regardless of program/path. Attachment adapters use these IDs.
@@ -435,6 +436,10 @@ pub(crate) async fn plugin_host_process_spawn<R: tauri::Runtime>(
         return Err("Invalid process arguments".into());
     }
     let protected = protection.is_some();
+    // A version names which managed copy to run, so it only goes with one.
+    if version.is_some() != declared.managed.is_some() || (protected && version.is_some()) {
+        return Err("A version goes only with an unprotected managed process".into());
+    }
     if protected {
         if !cfg!(target_os = "macos") {
             return Err("Protected workers require macOS".into());
@@ -464,7 +469,7 @@ pub(crate) async fn plugin_host_process_spawn<R: tauri::Runtime>(
         if let Some(store) = store {
             protected_program_path(&descriptor, || resources, &store)
         } else {
-            program_path(&descriptor, || resources, &launch_path)
+            program_path(&descriptor, || resources, &launch_path, version.as_deref())
         }
     })
     .await
@@ -1051,9 +1056,15 @@ fn program_path(
     declared: &HostProcess,
     resources: impl FnOnce() -> Option<PathBuf>,
     path: &OsStr,
+    version: Option<&str>,
 ) -> Result<PathBuf, String> {
     if let Some(artifact) = &declared.artifact {
         return verify_artifact(artifact);
+    }
+    if let Some(managed) = &declared.managed {
+        let version = version.ok_or("A managed process needs a version")?;
+        let root = crate::managed::root(&managed.dir)?;
+        return crate::managed::program(&root, managed, &declared.program, version);
     }
     if !declared.bundled {
         return Ok(resolve_program(&declared.program, path));
@@ -1074,7 +1085,7 @@ fn protected_program_path(
     if !declared.bundled {
         return Err("Protected processes require a declared artifact or bundled executable".into());
     }
-    program_path(declared, resources, OsStr::new(""))
+    program_path(declared, resources, OsStr::new(""), None)
 }
 
 /// The rest of a path written `~/…`, or on Windows also `~\…`.

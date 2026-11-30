@@ -167,6 +167,10 @@ pub struct HostProcess {
     pub bundled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact: Option<ProcessArtifact>,
+    /// Run a copy the host installed under Buzz's shared data folder, at the
+    /// version the caller names, never one on PATH.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed: Option<ManagedCopy>,
     /// The process runs a local agent, so it may ask for the environment
     /// variables local agents start with. Honored only in a bundled plugin.
     #[serde(
@@ -175,6 +179,16 @@ pub struct HostProcess {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub agent_env: bool,
+}
+/// A copy the host installs per version: `<dir>/<version>/<entry>` under
+/// Buzz's data folder for this OS, shared by every Buzz build on the computer.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ManagedCopy {
+    pub dir: String,
+    /// The program's path inside a version folder; the program name by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -221,6 +235,28 @@ fn valid_artifact(artifact: &ProcessArtifact) -> bool {
             && valid_sha256(&sibling.sha256)
             && names.insert(name)
     })
+}
+/// One folder name, so a managed copy can't name a folder outside its own.
+fn valid_managed(managed: &ManagedCopy) -> bool {
+    let segment = |part: &str| {
+        !part.is_empty()
+            && part.len() <= 80
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    };
+    !managed.dir.is_empty()
+        && managed.dir.len() <= 64
+        && managed
+            .dir
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && managed.entry.as_deref().is_none_or(|entry| {
+            let parts: Vec<_> = entry.split('/').collect();
+            parts.len() <= 4 && parts.into_iter().all(segment)
+        })
 }
 fn valid_program(program: &str, args: &[String]) -> bool {
     !program.is_empty()
@@ -364,11 +400,23 @@ impl Manifest {
                 valid_id(&process.id)?;
                 if !process_ids.insert(&process.id)
                     || !valid_program(&process.program, &process.args)
-                    || (process.bundled && process.artifact.is_some())
+                    || [
+                        process.bundled,
+                        process.artifact.is_some(),
+                        process.managed.is_some(),
+                    ]
+                    .into_iter()
+                    .filter(|declared| *declared)
+                    .count()
+                        > 1
                     || process
                         .artifact
                         .as_ref()
                         .is_some_and(|artifact| !valid_artifact(artifact))
+                    || process
+                        .managed
+                        .as_ref()
+                        .is_some_and(|managed| !valid_managed(managed))
                 {
                     return Err("Invalid host process declaration".into());
                 }
@@ -2889,6 +2937,34 @@ mod tests {
             "siblings": [{"name": "runtime.js", "sha256": "b".repeat(64)}]
         });
         assert!(artifact_from_text(&artifact.to_string(), "export const x = 1".into()).is_ok());
+        let with_managed = |managed: serde_json::Value| {
+            let mut candidate = processes.clone();
+            candidate["host"]["processes"][0]["managed"] = managed;
+            artifact_from_text(&candidate.to_string(), "export const x = 1".into())
+        };
+        assert!(with_managed(serde_json::json!({"dir": "claude-code"})).is_ok());
+        assert!(with_managed(serde_json::json!({"dir": "codex", "entry": "bin/codex"})).is_ok());
+        for managed in [
+            serde_json::json!({"dir": ""}),
+            serde_json::json!({"dir": "../up"}),
+            serde_json::json!({"dir": "a/b"}),
+            serde_json::json!({"dir": "~"}),
+            serde_json::json!({"dir": "codex", "entry": "../codex"}),
+            serde_json::json!({"dir": "codex", "entry": "/bin/codex"}),
+            serde_json::json!({"dir": "codex", "entry": "bin/"}),
+            serde_json::json!({"dir": "codex", "entry": "bin\\codex"}),
+            serde_json::json!({"dir": "codex", "entry": "a/b/c/d/e"}),
+        ] {
+            assert!(with_managed(managed).is_err());
+        }
+        // One way to find the program: bundled, a pinned file or a managed copy.
+        let mut both = artifact.clone();
+        both["host"]["processes"][0]["managed"] = serde_json::json!({"dir": "agent"});
+        assert!(artifact_from_text(&both.to_string(), "export const x = 1".into()).is_err());
+        let mut both = processes.clone();
+        both["host"]["processes"][0]["bundled"] = serde_json::json!(true);
+        both["host"]["processes"][0]["managed"] = serde_json::json!({"dir": "agent"});
+        assert!(artifact_from_text(&both.to_string(), "export const x = 1".into()).is_err());
         let mut home = artifact.clone();
         home["host"]["processes"][0]["artifact"]["path"] = serde_json::json!("~/agent/cli");
         assert!(artifact_from_text(&home.to_string(), "export const x = 1".into()).is_ok());

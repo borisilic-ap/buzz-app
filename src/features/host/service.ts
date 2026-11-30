@@ -131,6 +131,9 @@ export type HostProcessOptions = Readonly<{
   /** The local agent (pubkey) whose own environment variables `agent-env`
    * adds. Native checks it is a local, unprotected agent here. */
   envAgent?: string;
+  /** The version of a managed process to run; required for one, refused for
+   * any other. A version that is not installed fails with `not-installed`. */
+  version?: string;
   onStdout?(data: string): void;
   onStderr?(data: string): void;
 }>;
@@ -442,6 +445,7 @@ export class HostService extends Service implements Host {
       protectedAgent: options.protectedAgent ?? null,
       ...(options.secrets?.length && { secrets: options.secrets }),
       ...(options.envAgent && { envAgent: options.envAgent }),
+      ...(options.version && { version: options.version }),
       onEvent,
     });
     // The host takes at most 1 MiB a write, so a longer one goes in pieces,

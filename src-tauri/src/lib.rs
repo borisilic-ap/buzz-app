@@ -47,6 +47,7 @@ mod host_forward;
 mod host_mcp;
 mod host_process;
 mod host_request;
+mod managed;
 mod mesh_compute;
 use mesh_compute::MeshHost;
 mod identity;
