@@ -158,6 +158,70 @@ it("keeps a joined private Guest channel in recents without calling it public or
   }
 });
 
+it("lists official channels the viewer hasn't joined when search opens", async () => {
+  const relay = keypair(),
+    viewer = keypair();
+  const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
+  const designation = [
+    ["L", "buzz.community"],
+    ["l", "official", "buzz.community"],
+  ];
+  const discovery = [
+    metadata(relay, "joined", "Joined", 1700000000),
+    roster(relay, "joined", [viewer.pubkey]),
+    metadata(relay, "welcome", "Welcome", 1700000000, [
+      ["public"],
+      ["t", "stream"],
+      ...designation,
+    ]),
+    roster(relay, "welcome", [relay.pubkey]),
+    // A label outside the namespace designates nothing.
+    metadata(relay, "imposter", "Imposter", 1700000000, [
+      ["public"],
+      ["t", "stream"],
+      ["l", "official"],
+    ]),
+  ];
+  const owner = createRelaySession({
+    ...wire.transport,
+    query: async (filters) =>
+      discovery.filter((event) =>
+        filters.some((filter) => matchFilter(filter as Filter, event)),
+      ),
+  });
+  try {
+    render(
+      <SearchResults
+        session={owner.session}
+        query=""
+        onQueryChange={() => {}}
+        input={createRef()}
+        pages={[]}
+        openNewMessage={() => {}}
+        openConversation={() => {}}
+      />,
+    );
+    // Like the joined kinds, it is a filter beside the opening groups.
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: /^Official channels/ }));
+    const official = screen.getByRole("group", { name: "Official channels" });
+    expect(
+      within(official)
+        .getAllByRole("option")
+        .map((row) => row.textContent),
+    ).toEqual([expect.stringContaining("Welcome")]);
+    // Listing it joins nothing.
+    expect(owner.session.channels.get?.("welcome")).toMatchObject({
+      official: true,
+      readOnly: true,
+    });
+  } finally {
+    cleanup();
+    owner.dispose();
+  }
+});
+
 it("opens on recent channels in activity order, hinting the chord that searches this conversation", async () => {
   const relay = keypair();
   const viewer = keypair();

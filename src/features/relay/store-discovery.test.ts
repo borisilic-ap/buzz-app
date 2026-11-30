@@ -2115,3 +2115,136 @@ it("accepts only a directory page size that divides its budget", () => {
     maxPublicDirectory: 20,
   }).dispose();
 });
+
+it("holds the official set from bounded reads: complete replaces, a full page merges, a failure goes stale", async () => {
+  const h = setup();
+  h.channels.ensureList();
+  await h.rosters(0);
+  await h.settled();
+  const official = [
+    ["L", "buzz.community"],
+    ["l", "official", "buzz.community"],
+  ];
+  const id = (n: number) =>
+    `14000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  let version = 1_700_000_000;
+  const open = (n: number, extra: string[][] = official) =>
+    metadata(relay, id(n), `Official ${n}`, ++version, [["public"], ...extra]);
+  const current = new Map<string, RelayEvent>();
+  // Answers what an official read's exact resolution asks: the latest signed
+  // metadata, and rosters the viewer isn't on.
+  const answerResolution = async () => {
+    await flush();
+    for (const request of h.pending.splice(0)) {
+      const filter = request.filters[0];
+      const ids = filter?.["#d"] ?? [];
+      request.respond(
+        filter?.kinds?.includes(39000)
+          ? ids.flatMap((d) => current.get(d) ?? [])
+          : ids.map((d) => roster(relay, d, [relay.pubkey])),
+      );
+    }
+  };
+  const read = async (events: RelayEvent[]) => {
+    for (const event of events) current.set(tag(event, "d") ?? "", event);
+    const done = h.channels.readOfficial?.();
+    const request = await h.next(39000);
+    expect(request.filters).toEqual([
+      {
+        kinds: [39000],
+        authors: [relay.pubkey],
+        "#l": ["official"],
+        limit: 500,
+      },
+    ]);
+    request.respond(events);
+    for (let n = 0; n < 4; n++) await answerResolution();
+    return done;
+  };
+  const ids = () =>
+    h.channels.officialChannels?.().channels.map((channel) => channel.id);
+
+  expect(h.channels.officialChannels?.().status).toBe("unknown");
+  // Only the exact namespaced pair designates: a bare or foreign `l` doesn't.
+  await read([
+    open(1),
+    open(2, [["l", "official"]]),
+    open(3, [
+      ["L", "other"],
+      ["l", "official", "other"],
+    ]),
+    open(4, [["l", "official", "buzz.community"]]),
+  ]);
+  expect(h.channels.officialChannels?.().status).toBe("complete");
+  expect(ids()).toEqual([id(1)]);
+  expect(h.channels.officialChannels?.().channels[0]).toMatchObject({
+    official: true,
+    readOnly: true,
+  });
+
+  // A complete answer replaces the set, so a removed designation disappears.
+  await read([open(5)]);
+  expect(ids()).toEqual([id(5)]);
+
+  // A full page updates only what it returned; the rest stay known.
+  const page = [
+    open(6),
+    ...Array.from({ length: 499 }, (_, n) => open(100 + n, [])),
+  ];
+  await read(page);
+  expect(h.channels.officialChannels?.().status).toBe("partial");
+  expect(new Set(ids())).toEqual(new Set([id(5), id(6)]));
+
+  // A failed refresh keeps the last set and says it is stale.
+  const failing = h.channels.readOfficial?.();
+  (await h.next(39000)).fail(new Error("Relay disconnected"));
+  await expect(failing).rejects.toThrow("Relay disconnected");
+  expect(h.channels.officialChannels?.().status).toBe("stale");
+  expect(new Set(ids())).toEqual(new Set([id(5), id(6)]));
+
+  // A complete empty answer clears every designation.
+  await read([]);
+  expect(h.channels.officialChannels?.()).toEqual({
+    status: "complete",
+    channels: [],
+  });
+});
+
+it("finds an official channel the capped directory scan never reached", async () => {
+  const h = setup({ publicDirectoryPage: 2, maxPublicDirectory: 10 });
+  h.channels.ensureList();
+  await h.rosters(0);
+  await h.settled();
+  const id = (n: number) =>
+    `14100000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const open = (n: number, extra: string[][] = []) =>
+    metadata(relay, id(n), `open-${n}`, 1_700_000_100 - n, [
+      ["public"],
+      ["t", "stream"],
+      ...extra,
+    ]);
+  const browsing = h.channels.readDirectory?.();
+  for (let n = 0; n < 10; n += 2)
+    (await h.next(39000)).respond([open(n), open(n + 1)]);
+  expect(await browsing).toEqual({ partial: true });
+  // The oldest channel, past the cap, is the official one.
+  const designated = open(50, [
+    ["L", "buzz.community"],
+    ["l", "official", "buzz.community"],
+  ]);
+  expect(h.channels.browseDirectory?.().map((c) => c.id)).not.toContain(id(50));
+  const done = h.channels.readOfficial?.();
+  (await h.next(39000)).respond([designated]);
+  for (let n = 0; n < 4; n++) {
+    await flush();
+    for (const request of h.pending.splice(0)) {
+      const filter = request.filters[0];
+      request.respond(
+        filter?.kinds?.includes(39000)
+          ? [designated]
+          : [roster(relay, id(50), [relay.pubkey])],
+      );
+    }
+  }
+  expect((await done)?.channels.map((c) => c.id)).toEqual([id(50)]);
+});

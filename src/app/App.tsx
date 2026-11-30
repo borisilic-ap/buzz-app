@@ -890,6 +890,7 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
               relay={services.relay}
               navigator={services.navigation}
               agents={services.agents}
+              membership={services.adminAccess.membership}
             />
           )}
           workspaceRef={setWorkspaceElement}

@@ -15,7 +15,12 @@ import {
   type ChannelLifecycleCapability,
 } from "../../features/relay/channel-lifecycle";
 import { PublishNotSent, PublishRejected } from "../../features/relay/outbox";
-import { managesCommunity } from "../../features/communities/roster";
+import {
+  maintainsCommunity,
+  managesCommunity,
+  type Member,
+} from "../../features/communities/roster";
+import type { CommunityFlag } from "../../features/relay/channel-lifecycle-protocol";
 import type { CommunityMembership } from "../moderation/membership";
 import type { RelaySession } from "../../features/relay/session";
 import { MessageMarkdown } from "../../features/messages/MessageMarkdown";
@@ -227,17 +232,25 @@ export function ChannelSettingsPanel({
                     />
                   )}
                 {editable &&
-                  channel.channelType === "stream" &&
                   channel.visibility === "public" &&
                   lifecycle &&
-                  membership && (
-                    <AutoJoinSetting
-                      key={`auto-join:${channel.id}`}
-                      channel={channel}
-                      lifecycle={lifecycle}
-                      membership={membership}
-                    />
-                  )}
+                  membership &&
+                  (["auto-join", "official"] as const)
+                    .filter(
+                      (flag) =>
+                        channel.channelType === "stream" ||
+                        (flag === "official" &&
+                          channel.channelType === "forum"),
+                    )
+                    .map((flag) => (
+                      <CommunityFlagSetting
+                        key={`${flag}:${channel.id}`}
+                        flag={flag}
+                        channel={channel}
+                        lifecycle={lifecycle}
+                        membership={membership}
+                      />
+                    ))}
                 {channel.visibility &&
                   openMembers &&
                   (channel.channelType === "stream" ||
@@ -295,37 +308,75 @@ export function ChannelSettingsPanel({
   );
 }
 
+const communityFlags: Record<
+  CommunityFlag,
+  {
+    label: string;
+    description: string;
+    refusal: string;
+    set(channel: ChannelSummary): boolean;
+    may(self: Member | undefined): boolean;
+  }
+> = {
+  "auto-join": {
+    label: "Starter channel for new members",
+    description:
+      "New community members are added to this channel automatically.",
+    refusal: "Only community owners and admins can change this.",
+    set: (channel) => !!channel.autoJoin,
+    may: (self) => managesCommunity(self?.role),
+  },
+  official: {
+    label: "Official channel",
+    description:
+      "Shown to everyone in the community as official. Access and notifications don’t change.",
+    refusal:
+      "Only community maintainers, admins and the owner can change this.",
+    set: (channel) => !!channel.official,
+    may: maintainsCommunity,
+  },
+};
+
 /**
- * The relay enforces who may flag a channel for new members (community
- * owners/admins on an active public stream channel); this gate only decides
- * whether to show the switch. No optimistic state: the switch follows the
+ * A community-scoped channel switch. The relay enforces who may set it
+ * (community roles, not channel roles) and on which channels; this gate only
+ * decides whether to show it. No optimistic state: the switch follows the
  * signed metadata the lifecycle owner confirms.
  */
-function AutoJoinSetting({
+function CommunityFlagSetting({
+  flag,
   channel,
   lifecycle,
   membership,
 }: {
+  flag: CommunityFlag;
   channel: ChannelSummary;
   lifecycle: ChannelLifecycleCapability;
   membership: CommunityMembership;
 }) {
-  const role = useSyncExternalStore(
+  const {
+    label,
+    description: explanation,
+    refusal,
+    set,
+    may,
+  } = communityFlags[flag];
+  const self = useSyncExternalStore(
     membership.subscribe,
-    () => membership.snapshot().role,
+    () => membership.snapshot().self,
   );
   useEffect(() => membership.ensure(), [membership]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<{ enabled: boolean; message: string }>();
   // Once the signed flag shows what a failed toggle wanted, the change is in
   // effect, and "Try again" would flip it back.
-  if (error && !!channel.autoJoin === error.enabled) setError(undefined);
+  if (error && set(channel) === error.enabled) setError(undefined);
   const operation = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => operation.current?.abort(), []);
   const control = useId();
   const description = useId();
   const alert = useId();
-  if (!managesCommunity(role)) return null;
+  if (!may(self)) return null;
   const disabled = pending || !lifecycle.available;
   const toggle = async (enabled: boolean) => {
     if (operation.current) return;
@@ -335,7 +386,7 @@ function AutoJoinSetting({
     setError(undefined);
     try {
       await lifecycle.run(
-        enabled ? "auto-join-on" : "auto-join-off",
+        enabled ? `${flag}-on` : `${flag}-off`,
         channel.id,
         controller.signal,
       );
@@ -351,8 +402,7 @@ function AutoJoinSetting({
                 error instanceof PublishNotSent
                 ? "Not sent. Try again."
                 : error instanceof PublishRejected
-                  ? (error.reason ??
-                    "Only community owners and admins can change this.")
+                  ? (error.reason ?? refusal)
                   : error instanceof Error
                     ? error.message
                     : String(error),
@@ -370,17 +420,15 @@ function AutoJoinSetting({
       data-disabled={disabled || undefined}
     >
       <dt>
-        <label htmlFor={control}>Starter channel for new members</label>
+        <label htmlFor={control}>{label}</label>
       </dt>
       <dd>
-        <span id={description}>
-          New community members are added to this channel automatically.
-        </span>
+        <span id={description}>{explanation}</span>
         <Switch
           id={control}
-          aria-label="Starter channel for new members"
+          aria-label={label}
           aria-describedby={error ? `${description} ${alert}` : description}
-          checked={!!channel.autoJoin}
+          checked={set(channel)}
           disabled={disabled}
           aria-busy={pending || undefined}
           onCheckedChange={(enabled) => void toggle(enabled)}

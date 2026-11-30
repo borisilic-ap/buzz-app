@@ -11,13 +11,16 @@ import { openMetadata } from "./discovery";
 import { FRESH_FOR } from "./store";
 import {
   channelTypeTag,
+  communityFlagCommand,
   DM_VISIBILITY_KIND,
   exactLifecycleTag,
   lifecycleChannelId,
   lifecycleRecord,
   lifecycleSettings,
   lifecycleTemplate,
+  officialMetadata,
   ownerAgentGrant,
+  type ChannelLifecycleAction,
   type ChannelLifecycleCommand,
   type ChannelLifecycleSettings,
 } from "./channel-lifecycle-protocol";
@@ -459,29 +462,41 @@ export function createChannelLifecycle({
               throw new Error("This conversation can’t be joined right now.");
             return false;
           };
-          // The relay accepts the auto-join flag only from community owners
-          // and admins, a role the channel's own records cannot show. Check
-          // what signed metadata can: an active public stream channel.
+          // The relay accepts community flags only from community roles
+          // (owner/admin, or a maintainer for official) that the channel's
+          // own records cannot show. Check what signed metadata can: an
+          // active public channel of a type the flag applies to.
+          const flag = communityFlagCommand(action);
           const flaggable = async () => {
             assertAccess(id);
             const metadata = await read([39000], id, signal);
             assertAccess(id);
             const channel = lifecycleRecord(metadata, 39000, id, relayAuthor);
+            const type = channel && channelTypeTag(channel);
             if (
               !channel ||
               !openMetadata(channel) ||
               exactLifecycleTag(channel, "archived") === "true" ||
-              channelTypeTag(channel) !== "stream"
+              (flag?.flag === "official"
+                ? type !== "stream" && type !== "forum"
+                : type !== "stream")
             )
               throw new Error(
-                "Only active public channels can auto-join new members.",
+                flag?.flag === "official"
+                  ? "Only active public channels can be official."
+                  : "Only active public channels can auto-join new members.",
               );
+            if (
+              flag?.flag === "official" &&
+              flag.enabled &&
+              channel.tags.some(([key]) => key === "unlisted")
+            )
+              throw new Error("Unlisted channels can’t be official.");
             return false;
           };
           const authorize = async () => {
             if (action === "join") return joined();
-            if (action === "auto-join-on" || action === "auto-join-off")
-              return flaggable();
+            if (flag) return flaggable();
             const settings = await load(
               id,
               signal,
@@ -501,7 +516,8 @@ export function createChannelLifecycle({
               delete: settings.canDelete,
               leave: settings.canLeave,
               hide: settings.canHide,
-            }[action];
+              // Join and the community flags returned above.
+            }[action as ChannelLifecycleAction];
             if (!permitted)
               throw new Error(
                 action === "leave" && settings.leaveReason
@@ -569,13 +585,15 @@ export function createChannelLifecycle({
                 read([kind], id, signal, action === "leave", true),
               );
               const record = lifecycleRecord(events, kind, id, relayAuthor);
-              if (action === "auto-join-on" || action === "auto-join-off") {
-                // Readback is the bare effective-state tag, not the written value.
-                if (
-                  record &&
-                  record.tags.some(([key]) => key === "auto_join") ===
-                    (action === "auto-join-on")
-                ) {
+              const flag = communityFlagCommand(action);
+              if (flag) {
+                // Readback is the effective-state tag, not the written value.
+                const effective =
+                  !!record &&
+                  (flag.flag === "official"
+                    ? officialMetadata(record)
+                    : record.tags.some(([key]) => key === "auto_join"));
+                if (record && effective === flag.enabled) {
                   acceptDiscovery([record]);
                   return;
                 }

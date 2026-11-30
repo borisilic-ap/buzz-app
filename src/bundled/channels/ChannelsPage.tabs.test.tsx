@@ -768,14 +768,17 @@ it("hands the community roster to Channel settings and follows the republished f
     ]);
   const events = [roster(authority, id, [viewer.pubkey]), open(1_700_000_000)];
   const ensure = vi.fn(() => () => {});
+  const self = { pubkey: viewer.pubkey, role: "owner" as const, grants: [] };
+  const snapshot = {
+    status: "ready" as const,
+    members: [self],
+    role: "owner" as const,
+    self,
+    refreshing: false,
+  };
   workspace(events, viewer, authority, {
     membership: {
-      snapshot: () => ({
-        status: "ready",
-        members: [],
-        role: "owner",
-        refreshing: false,
-      }),
+      snapshot: () => snapshot,
       subscribe: () => () => true,
       ensure,
       refresh: async () => {},
@@ -796,7 +799,8 @@ it("hands the community roster to Channel settings and follows the republished f
   const control = await screen.findByRole("switch", {
     name: "Starter channel for new members",
   });
-  expect(ensure).toHaveBeenCalledOnce();
+  // The starter and official rows each hold the roster read.
+  expect(ensure).toHaveBeenCalledTimes(2);
   expect(control).not.toBeChecked();
   await user.click(control);
   await vi.waitFor(() => expect(control).toBeChecked());

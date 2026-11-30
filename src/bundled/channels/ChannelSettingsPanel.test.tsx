@@ -411,15 +411,17 @@ function lifecycle(available = true) {
     refreshVisibility: async () => {},
   } satisfies ChannelLifecycleCapability;
 }
-function membership(role: Role | undefined) {
+function membership(role: Role | undefined, grants: string[] = []) {
   const release = vi.fn();
+  // Stable, as the store's snapshots are.
+  const value = {
+    status: "ready" as const,
+    members: [],
+    ...(role ? { role, self: { pubkey: "viewer", role, grants } } : {}),
+    refreshing: false,
+  };
   return {
-    snapshot: () => ({
-      status: "ready",
-      members: [],
-      ...(role ? { role } : {}),
-      refreshing: false,
-    }),
+    snapshot: () => value,
     subscribe: () => () => true,
     ensure: vi.fn(() => release),
     refresh: async () => {},
@@ -500,12 +502,13 @@ it.each<[string, ChannelSummary, Role | undefined, boolean, boolean]>([
     false,
     false,
   ],
+  // Its Official row still reads the role.
   [
     "a forum channel",
     { ...publicStream, channelType: "forum" },
     "owner",
     false,
-    false,
+    true,
   ],
   [
     "an archived channel",
@@ -561,9 +564,54 @@ it.each<[string, ChannelSummary, Role | undefined, boolean, boolean]>([
       expect.anything(),
     );
     // The role read is held only while a channel-eligible row is mounted.
-    expect(roster.ensure).toHaveBeenCalledTimes(ensured ? 1 : 0);
+    const held = roster.ensure.mock.calls.length;
+    expect(held > 0).toBe(ensured);
     unmount();
-    expect(roster.release).toHaveBeenCalledTimes(ensured ? 1 : 0);
+    expect(roster.release).toHaveBeenCalledTimes(held);
+  },
+);
+
+const officialSwitch = () =>
+  screen.queryByRole("switch", { name: "Official channel" });
+
+it.each<[string, Role | undefined, string[], boolean]>([
+  ["an owner", "owner", [], true],
+  ["an admin", "admin", [], true],
+  ["a maintainer", "member", ["maintainer"], true],
+  ["a moderator", "member", ["moderator"], false],
+  ["an ordinary member", "member", [], false],
+])(
+  "offers the official switch on a public forum to %s",
+  async (_, role, grants, shown) => {
+    const user = userEvent.setup();
+    const capability = lifecycle();
+    const forum: ChannelSummary = { ...publicStream, channelType: "forum" };
+    const { rerender } = render(
+      autoJoinPanel(forum, role, capability, membership(role, grants)),
+    );
+    noAutoJoinSwitch();
+    if (!shown) {
+      expect(officialSwitch()).toBeNull();
+      return;
+    }
+    const control = officialSwitch();
+    assert(control);
+    expect(control).not.toBeChecked();
+    await user.click(control);
+    expect(capability.run).toHaveBeenCalledExactlyOnceWith(
+      "official-on",
+      forum.id,
+      expect.any(AbortSignal),
+    );
+    rerender(
+      autoJoinPanel(
+        { ...forum, official: true },
+        role,
+        capability,
+        membership(role, grants),
+      ),
+    );
+    expect(officialSwitch()).toBeChecked();
   },
 );
 

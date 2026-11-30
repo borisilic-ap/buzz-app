@@ -2157,6 +2157,12 @@ describe("Unarchive", () => {
       ["auto_join", "true"],
     ],
     [["autojoin", "true"]],
+    [["official"]],
+    [["official", "yes"]],
+    [
+      ["official", "true"],
+      ["name", "rename"],
+    ],
   ])("does not broaden the metadata command: %j", (...tags) => {
     expect(() =>
       validateLifecycleTemplate({
@@ -2313,6 +2319,70 @@ describe("auto-join switch", () => {
       expect(h.acceptDiscovery).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
+      h.owner.dispose();
+    }
+  });
+});
+
+describe("official switch", () => {
+  function channel(tags: string[][], type = "forum") {
+    const h = harness("member", type);
+    const designation = [
+      ["L", "buzz.community"],
+      ["l", "official", "buzz.community"],
+    ];
+    const metadata = (official: boolean) =>
+      h.record(39000, [
+        ["d", id],
+        ["t", type],
+        ["name", "fixture"],
+        ...tags,
+        ...(official ? designation : []),
+      ]);
+    h.setEvents([metadata(false), ...h.getEvents().slice(1)]);
+    h.publish.mockImplementation(async (event: RelayEvent) => {
+      if (event.kind === 9002)
+        h.setEvents([
+          metadata(
+            event.tags.some(
+              ([key, value]) => key === "official" && value === "true",
+            ),
+          ),
+          ...h.getEvents().filter((event) => event.kind !== 39000),
+        ]);
+    });
+    return h;
+  }
+
+  it("publishes the narrow 9002 on a public forum and confirms the namespaced readback", async () => {
+    const h = channel([["public"]]);
+    try {
+      await h.owner.capability.run("official-on", id);
+      expect(h.sign.mock.calls[0]?.[0]?.tags).toEqual([
+        ["h", id],
+        ["official", "true"],
+      ]);
+      expect(h.acceptDiscovery).toHaveBeenCalledOnce();
+    } finally {
+      h.owner.dispose();
+    }
+  });
+
+  it.each([
+    [[["public"], ["unlisted"]], "Unlisted channels can’t be official."],
+    [[["private"]], "Only active public channels can be official."],
+    [
+      [["public"], ["archived", "true"]],
+      "Only active public channels can be official.",
+    ],
+  ])("refuses %j before signing", async (tags, message) => {
+    const h = channel(tags);
+    try {
+      await expect(h.owner.capability.run("official-on", id)).rejects.toThrow(
+        message,
+      );
+      expect(h.sign).not.toHaveBeenCalled();
+    } finally {
       h.owner.dispose();
     }
   });

@@ -102,6 +102,7 @@ import {
 } from "../../features/search/usage";
 import { usePublicChannelSearch } from "../../features/channels/usePublicChannelSearch";
 import { useMemberCounts } from "../../features/channels/useChannelDirectory";
+import { useOfficialChannels } from "../../features/channels/useOfficialChannels";
 import {
   channelIcon,
   channelIconLabel,
@@ -1549,6 +1550,10 @@ export function SearchResults({
   ).slice(0, 8);
   // Display only; joined rows count the roster they carry.
   const memberCounts = useMemberCounts(session.channels);
+  const official = useOfficialChannels(
+    session.channels,
+    !query.trim() && !scopedChannelId && list.status === "ready",
+  );
   const memberCount = (channel: ChannelSummary) =>
     channel.members?.length || memberCounts.counts.get(channel.id);
   // A chat found by its agent, not its name, says which agent it has.
@@ -2689,6 +2694,42 @@ export function SearchResults({
                             list.status === "loading"
                               ? "Loading recent conversations…"
                               : "No recent activity yet.",
+                        },
+                      ]
+                    : []),
+                  ...(official.channels.length || official.status === "stale"
+                    ? [
+                        {
+                          label: "Official channels",
+                          tone: "channel" as const,
+                          icon: HashIcon,
+                          browse: true,
+                          destinations: official.channels
+                            .map(channelDestination)
+                            .map((row) => ({
+                              ...row,
+                              key: `official:${row.key}`,
+                            })),
+                          ...(official.status === "stale"
+                            ? {
+                                empty: "Official channels couldn’t be loaded.",
+                                notice: (
+                                  <p className="search-peek-note text-body-sm text-subtle">
+                                    <InfoIcon size={14} aria-hidden="true" />
+                                    <span>
+                                      Official channels may be out of date.{" "}
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={official.retry}
+                                      >
+                                        Try again
+                                      </Button>
+                                    </span>
+                                  </p>
+                                ),
+                              }
+                            : {}),
                         },
                       ]
                     : []),

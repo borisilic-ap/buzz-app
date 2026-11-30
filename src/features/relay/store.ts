@@ -17,6 +17,7 @@ import type {
   ChannelMessage,
   ChannelQueries,
   ChannelSummary,
+  OfficialChannels,
   PublicChannelSearch,
   ChannelWindow,
 } from "./contracts";
@@ -34,6 +35,7 @@ import {
 } from "./channel-labels";
 import { foldMessages } from "./fold";
 import { eventDto, hasTag, newer, tag, type RelayEvent } from "./events";
+import { officialMetadata } from "./official";
 import { USER_STATUS_KIND } from "./user-status-policy";
 import {
   LARGE_READ_DEADLINE_MS,
@@ -223,6 +225,13 @@ const PUBLIC_CHANNEL_PAGE = 500;
 /** Channel metadata events `anyChannel` reads: room for a new owner's Solo
  * chats ahead of a first channel. */
 const ANY_CHANNEL_BATCH = 20;
+/** One bounded official-channel read; a full page may have left some out. */
+export const OFFICIAL_CHANNEL_LIMIT = 500;
+const noOfficialChannels: OfficialChannels = Object.freeze({
+  status: "unknown",
+  channels: Object.freeze([]),
+});
+const RESOLVE_BATCH = 128;
 /** Rosters per member-count read: one can run to hundreds of KB. */
 const MEMBER_COUNT_CHUNK = 10;
 // One exact resolution can consume the reader's full response byte budget.
@@ -479,6 +488,15 @@ export function createChannelStore(
   const listListeners = new Set<Listener>();
   /** Directory pages and finished reads, for browsing. */
   const directoryListeners = new Set<Listener>();
+  const officialListeners = new Set<Listener>();
+  /** Official channel ids from relay-signed metadata, for this epoch. */
+  let officialSet:
+    | {
+        generation: number;
+        ids: ReadonlySet<string>;
+        snapshot: OfficialChannels;
+      }
+    | undefined;
   const windowListeners = new Map<string, Set<Listener>>();
   let intent: string | undefined = options.initialChannelId;
   let current: string | undefined;
@@ -3529,6 +3547,93 @@ export function createChannelStore(
       throw new DOMException("Stale member counts", "AbortError");
     return { counts: answer, failed };
   }
+  function officialChannels(): OfficialChannels {
+    return officialSet?.generation === epoch
+      ? officialSet.snapshot
+      : noOfficialChannels;
+  }
+  function holdOfficial(
+    generation: number,
+    ids: ReadonlySet<string>,
+    status: OfficialChannels["status"],
+  ) {
+    const channels = [...ids].flatMap((id) => {
+      const channel = discovery?.authorized(id)
+        ? discovery.get(id)
+        : previewable(id);
+      return channel?.official ? [channel] : [];
+    });
+    officialSet = {
+      generation,
+      ids,
+      snapshot: Object.freeze({ status, channels: Object.freeze(channels) }),
+    };
+    notify(officialListeners);
+  }
+  /**
+   * One bounded read of the channels relay-signed metadata marks official.
+   * A complete answer replaces the held set, even with none. A full page
+   * (`OFFICIAL_CHANNEL_LIMIT`) updates only the channels it returned; the
+   * rest stay as they were. A failed read keeps the held set, marks it
+   * stale and rejects. Unjoined matches resolve to read-only previews.
+   */
+  async function readOfficial(settings?: {
+    signal?: AbortSignal | undefined;
+  }): Promise<OfficialChannels> {
+    if (disposed || !transport || !discovery || options.cachedOnly)
+      throw new Error("Relay is unavailable");
+    const relay = transport;
+    const generation = epoch;
+    const signal = settings?.signal;
+    const held = () =>
+      officialSet?.generation === generation
+        ? officialSet.ids
+        : new Set<string>();
+    try {
+      const events = await relay.read(
+        [
+          {
+            kinds: [39000],
+            authors: [relay.relayAuthor],
+            "#l": ["official"],
+            limit: OFFICIAL_CHANNEL_LIMIT,
+          },
+        ],
+        { ...(signal ? { signal } : {}), priority: "foreground", fresh: true },
+      );
+      if (disposed || generation !== epoch)
+        throw new DOMException("Stale official channels", "AbortError");
+      const latest = latestPublicMetadata(
+        events.filter(
+          (event) => event.kind === 39000 && event.pubkey === relay.relayAuthor,
+        ),
+      );
+      const designated = (event: RelayEvent) =>
+        officialMetadata(event) &&
+        openMetadata(event) &&
+        !hasTag(event, "archived", "true");
+      const partial = events.length >= OFFICIAL_CHANNEL_LIMIT;
+      const ids = new Set(partial ? held() : []);
+      for (const [id, event] of latest) {
+        if (designated(event)) ids.add(id);
+        else ids.delete(id);
+      }
+      const unresolved = [...ids];
+      for (let start = 0; start < unresolved.length; start += RESOLVE_BATCH)
+        await resolve(unresolved.slice(start, start + RESOLVE_BATCH), {
+          ...(signal ? { signal } : {}),
+          viewerLookup: true,
+        });
+      if (disposed || generation !== epoch)
+        throw new DOMException("Stale official channels", "AbortError");
+      holdOfficial(generation, ids, partial ? "partial" : "complete");
+    } catch (error) {
+      if (!disposed && generation === epoch && !signal?.aborted)
+        holdOfficial(generation, held(), "stale");
+      throw error;
+    }
+    return officialChannels();
+  }
   async function searchPublic(
     query: string,
     settings?: ReadOptions & {
@@ -4263,6 +4368,10 @@ export function createChannelStore(
     readDirectory,
     anyChannel,
     readMemberCounts,
+    readOfficial,
+    officialChannels,
+    subscribeOfficial: (listener: Listener) =>
+      subscribe(officialListeners, listener),
     directoryComplete: () =>
       publicDirectory?.generation === epoch &&
       (publicDirectory.refresh || publicDirectory.at !== undefined),

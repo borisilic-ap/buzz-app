@@ -57,6 +57,9 @@ export type ChannelSummary = Readonly<{
   private?: true;
   /** Relay-advertised default: the relay joins new community members here. */
   autoJoin?: true;
+  /** Relay-advertised official channel, marked by a community maintainer,
+   * admin or owner. Presentation only: changes no access or notifications. */
+  official?: true;
   /** Presentation-only parent from signed channel metadata; never grants access. */
   parentChannelId?: string | undefined;
   /** Marked Huddle room; presented through its parent conversation, not the sidebar. */
@@ -265,6 +268,14 @@ export type ChannelWindow = Readonly<{
  * that as it was. */
 export type ChannelReadOptions = ReadOptions &
   Pick<ReadFilter, "consistency"> & { viewerLookup?: boolean };
+/** The channels relay-signed metadata marks official, as last read.
+ * `complete`: the whole current set. `partial`: the read hit its bound, so
+ * channels it didn't return keep their last known state. `stale`: the last
+ * refresh failed, so this is the set from before it. `unknown`: never read. */
+export type OfficialChannels = Readonly<{
+  status: "unknown" | "complete" | "partial" | "stale";
+  channels: readonly ChannelSummary[];
+}>;
 export type PublicChannelSearch = Readonly<{
   channels: readonly ChannelSummary[];
   /** The metadata read stopped at its bound, so some channels were not checked. */
@@ -396,6 +407,15 @@ export interface ChannelQueries {
    * relay. It reads nothing, so `loadOlder` adds no rows, until a connected
    * session replaces it. */
   readonly cachedOnly?: true;
+  /** Read the official channels again; see `OfficialChannels`. Rejects on
+   * failure, leaving the held set marked `stale`. Never grants access:
+   * unjoined ones become read-only previews. */
+  readOfficial?(options?: {
+    signal?: AbortSignal | undefined;
+  }): Promise<OfficialChannels>;
+  /** The official channels as last read; never reads. */
+  officialChannels?(): OfficialChannels;
+  subscribeOfficial?(listener: () => void): () => void;
   /** Exact re-read of one already-listed channel's roster, merged into the
    * ready list. `resolve` admits channels the list lacks; this confirms a
    * membership change on one it already carries, without a full rediscovery.

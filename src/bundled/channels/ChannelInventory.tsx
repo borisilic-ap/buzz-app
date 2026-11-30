@@ -1,3 +1,6 @@
+import type { CommunityMembership } from "../moderation/membership";
+import { useSharedChannelCreation } from "../moderation/channel-creation";
+import { communityFromScope } from "../../features/relay/gifs";
 import { workspaceMessageTarget } from "../../features/channel-navigation/new-message-route";
 import { WorkspaceNewMenu } from "./WorkspaceNewMenu";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
@@ -221,6 +224,7 @@ export function ChannelInventory({
   sidebarRows: contributedRows,
   chatIcons,
   chatMenus,
+  membership,
   render,
 }: {
   relay: RelayData;
@@ -241,8 +245,16 @@ export function ChannelInventory({
   sidebarRows?: SidebarRows | undefined;
   chatIcons?: ContributionReader<ChatIcon> | undefined;
   chatMenus?: ContributionReader<ChatMenu> | undefined;
+  /** The viewer's community roster, for the shared-channel creation policy. */
+  membership?: CommunityMembership | undefined;
   render(inventory: Inventory): ReactNode;
 }) {
+  const sharedCreation = useSharedChannelCreation(
+    communityFromScope(scope) ?? undefined,
+    membership,
+  );
+  const channelAvailable =
+    queries.channelCreation.available && sharedCreation.allowed;
   const registeredSections = useSyncExternalStore(
     contributedSections?.subscribe ?? noSubscription,
     contributedSections?.snapshot ?? noSidebarSections,
@@ -1888,7 +1900,7 @@ export function ChannelInventory({
       scope={scope}
       workspace={workspace}
       name={name}
-      channelAvailable={queries.channelCreation.available}
+      channelAvailable={channelAvailable}
       dmAvailable={queries.directMessages.available}
       menuAnchor={menuAnchor}
       choose={(action, trigger) => {
@@ -2179,7 +2191,7 @@ export function ChannelInventory({
                           section.key === "starred" ||
                           section.key === "channels"
                             ? {
-                                available: queries.channelCreation.available,
+                                available: channelAvailable,
                                 open: (trigger) => {
                                   createChannelTrigger.current = trigger;
                                   setInitialStarred(section.key === "starred");
