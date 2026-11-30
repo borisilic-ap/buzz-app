@@ -643,22 +643,22 @@ export function AgentDetails({
                   )}
                   {agent.place === "here" &&
                     !agent.protection &&
-                    type &&
-                    OWN_ENV_TYPES.has(type.pluginId) && (
-                      <AgentEnvironment
-                        agent={agent.pubkey}
-                        restartAgent={() => agents.restartAgent(agent.pubkey)}
-                        openSettings={openSettings}
-                      />
-                    )}
-                  {agent.place === "here" &&
-                    !agent.protection &&
                     type?.mcpServers && (
                       <AgentMcpServers
                         agents={agents}
                         agent={agent}
                         capability={type.mcpServers}
                         restartAgent={() => agents.restartAgent(agent.pubkey)}
+                      />
+                    )}
+                  {agent.place === "here" &&
+                    !agent.protection &&
+                    type &&
+                    OWN_ENV_TYPES.has(type.pluginId) && (
+                      <AgentEnvironment
+                        agent={agent.pubkey}
+                        restartAgent={() => agents.restartAgent(agent.pubkey)}
+                        openSettings={openSettings}
                       />
                     )}
                 </div>
