@@ -153,7 +153,7 @@ fn only_buzz_claude_processes_may_have_the_key() {
         assert!(may_have("buzz.claude-code", process), "{process}");
         assert!(!may_have("buzz.codex", process), "{process}");
     }
-    for process in ["claude", "read", "platform", "workspace"] {
+    for process in ["claude-sh", "read", "platform", "workspace"] {
         assert!(!may_have("buzz.claude-code", process), "{process}");
     }
 }
