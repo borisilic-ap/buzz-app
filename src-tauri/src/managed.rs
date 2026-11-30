@@ -285,9 +285,11 @@ pub(crate) async fn plugin_host_managed_install(
     if !valid_version(&install.version) || !valid_checksum(&install.sha256) {
         return Err("Invalid release".into());
     }
-    if install.archive.is_some() {
-        return Err("Unsupported archive".into());
-    }
+    let packaged = match install.archive.as_deref() {
+        None => false,
+        Some("tar.gz") => true,
+        Some(_) => return Err("Unsupported archive".into()),
+    };
     let url = reqwest::Url::parse(&install.url).map_err(|_| "Invalid release URL")?;
     if !url.username().is_empty() || url.password().is_some() {
         return Err("Invalid release URL".into());
@@ -296,6 +298,18 @@ pub(crate) async fn plugin_host_managed_install(
         return Err("Host request origin is not declared".into());
     }
     let client = crate::host_request::client(false)?;
+    if packaged {
+        return install_package(
+            client,
+            url,
+            &root,
+            &managed,
+            &process.program,
+            &install.version,
+            &install.sha256,
+        )
+        .await;
+    }
     install_release(
         root,
         managed,
@@ -396,6 +410,51 @@ impl Drop for Part {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
+}
+
+/// Installs a `.tar.gz` release: the checked download unpacks into a fresh
+/// folder beside the versions, which moves into place whole once it holds the
+/// program. The archive's checksum covers its compressed bytes, so a version
+/// already holding its program is reused as is.
+async fn install_package(
+    client: &reqwest::Client,
+    url: reqwest::Url,
+    root: &Path,
+    managed: &ManagedCopy,
+    program_name: &str,
+    version: &str,
+    sha256: &str,
+) -> Result<&'static str, String> {
+    if program(root, managed, program_name, version).is_ok() {
+        return Ok("already-installed");
+    }
+    std::fs::create_dir_all(root).map_err(|_| "Could not make the install folder")?;
+    check(root, true)?;
+    let tag = uuid::Uuid::new_v4().simple().to_string();
+    let part = root.join(format!(".part-{tag}"));
+    let unpacked = root.join(format!(".tmp-{version}-{tag}"));
+    let result = match download(client, url, &part).await {
+        Ok(hash) if hash == sha256 => {
+            let (root, part, unpacked, version) = (
+                root.to_path_buf(),
+                part.clone(),
+                unpacked.clone(),
+                version.to_owned(),
+            );
+            let (managed, program_name) = (managed.clone(), program_name.to_owned());
+            tauri::async_runtime::spawn_blocking(move || {
+                let entry = target(Path::new(""), &managed, &program_name, "");
+                crate::managed_unpack::place(&part, &unpacked, &root.join(&version), &entry)
+            })
+            .await
+            .map_err(|_| "Install failed".to_owned())?
+        }
+        Ok(_) => Err("The download did not match its checksum".into()),
+        Err(error) => Err(error),
+    };
+    let _ = std::fs::remove_file(&part);
+    let _ = std::fs::remove_dir_all(&unpacked);
+    result
 }
 
 /// Whether the version's program is already installed with these bytes; if

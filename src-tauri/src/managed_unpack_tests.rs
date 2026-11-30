@@ -80,3 +80,39 @@ fn stops_at_the_size_and_entry_caps() {
     let many: Vec<Entry> = names.iter().map(|n| Entry::File(n, b"", 0o644)).collect();
     assert!(unpacked(&many).1.is_err());
 }
+
+#[test]
+fn places_a_package_once_it_holds_the_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("codex.tar.gz");
+    fs::write(&archive, package(&[Entry::File("bin/codex", b"#!", 0o755)])).unwrap();
+    let entry = Path::new("bin/codex");
+    let place_at = |name: &str| {
+        place(
+            &archive,
+            &dir.path().join(name),
+            &dir.path().join("1.0.0"),
+            entry,
+        )
+    };
+    assert_eq!(place_at(".tmp-a"), Ok("installed"));
+    assert!(dir.path().join("1.0.0/bin/codex").is_file());
+    // A second build unpacking the same version at once finds it in place.
+    assert_eq!(place_at(".tmp-b"), Ok("already-installed"));
+}
+
+#[test]
+fn refuses_a_package_without_the_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("codex.tar.gz");
+    fs::write(&archive, package(&[Entry::File("README", b"", 0o644)])).unwrap();
+    let version = dir.path().join("1.0.0");
+    let result = place(
+        &archive,
+        &dir.path().join(".tmp"),
+        &version,
+        Path::new("bin/codex"),
+    );
+    assert!(result.is_err());
+    assert!(!version.exists());
+}

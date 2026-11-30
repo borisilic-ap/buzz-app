@@ -11,6 +11,28 @@ pub(crate) const MAX_UNPACKED: u64 = 2 << 30;
 /// Entries a package may hold; Codex has about 55.
 pub(crate) const MAX_ENTRIES: usize = 1_000;
 
+/// Unpacks the package at `archive` into `staging` and moves it to `version`
+/// once `entry` inside it is a regular file. A `version` another build put in
+/// place first counts as installed when it holds `entry` too.
+pub(crate) fn place(
+    archive: &Path,
+    staging: &Path,
+    version: &Path,
+    entry: &Path,
+) -> Result<&'static str, String> {
+    let is_program = |dir: &Path| fs::symlink_metadata(dir.join(entry)).is_ok_and(|m| m.is_file());
+    let file = fs::File::open(archive).map_err(io_error)?;
+    unpack(io::BufReader::new(file), staging)?;
+    if !is_program(staging) {
+        return Err("The package holds no program".into());
+    }
+    match fs::rename(staging, version) {
+        Ok(()) => Ok("installed"),
+        Err(_) if is_program(version) => Ok("already-installed"),
+        Err(error) => Err(io_error(error)),
+    }
+}
+
 /// Unpacks gzip-compressed tar `source` into `dest`, which must not exist yet.
 pub(crate) fn unpack(source: impl Read, dest: &Path) -> Result<(), String> {
     unpack_within(source, dest, MAX_UNPACKED, MAX_ENTRIES)
