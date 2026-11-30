@@ -261,8 +261,13 @@ impl HostProcesses {
                     if let Some(group) = group {
                         unsafe { libc::kill(-group, libc::SIGTERM) };
                     }
+                    // Windows has no SIGTERM. Stopping closed its input,
+                    // which an agent reads as its end; whatever is still
+                    // running after the grace period goes with its job.
                     #[cfg(windows)]
-                    job.terminate(STOP_GRACE).await;
+                    if tokio::time::timeout(STOP_GRACE, child.wait()).await.is_err() {
+                        job.terminate(STOP_GRACE).await;
+                    }
                     match tokio::time::timeout(STOP_GRACE, child.wait()).await {
                         Ok(status) => status.ok(),
                         Err(_) => {

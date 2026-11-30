@@ -447,7 +447,18 @@ pub(crate) fn effective_path() -> OsString {
     {
         compose_path(std::env::var_os("HOME").as_deref(), None, &path, &[])
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        // Per-user installs first, as on macOS and Linux: Claude's official
+        // installer puts `claude.exe` in `%USERPROFILE%\.local\bin`.
+        let local = std::env::var_os("USERPROFILE")
+            .filter(|home| !home.is_empty())
+            .map(|home| Path::new(&home).join(".local").join("bin"));
+        let inherited = std::env::split_paths(&path)
+            .filter(|dir| !dir.as_os_str().is_empty() && Some(dir) != local.as_ref());
+        std::env::join_paths(local.clone().into_iter().chain(inherited)).unwrap_or(path)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         path
     }
