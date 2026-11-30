@@ -4,6 +4,7 @@
 // shares their `~/.codex` sign-in and settings.
 import { withProviderWords } from "../../features/agents/failure-words";
 import type {
+  HostManaged,
   HostProcess,
   HostRequest,
   HostResponse,
@@ -22,27 +23,47 @@ export type Request = (input: HostRequest) => Promise<HostResponse>;
 
 /** Where OpenAI publishes each release with its checksums. */
 const RELEASES = "https://releases.openai.com/codex";
-/** `uname -sm` to the release's target name. Linux builds are static (musl). */
+/** `host.platform()` to the release's target name. Linux builds are static
+ * (musl). */
 const TARGETS: Readonly<Record<string, string>> = {
-  "Darwin arm64": "aarch64-apple-darwin",
-  "Darwin x86_64": "x86_64-apple-darwin",
-  "Linux aarch64": "aarch64-unknown-linux-musl",
-  "Linux x86_64": "x86_64-unknown-linux-musl",
+  "macos aarch64": "aarch64-apple-darwin",
+  "macos x86_64": "x86_64-apple-darwin",
+  "linux aarch64": "aarch64-unknown-linux-musl",
+  "linux x86_64": "x86_64-unknown-linux-musl",
+  "windows aarch64": "aarch64-pc-windows-msvc",
+  "windows x86_64": "x86_64-pc-windows-msvc",
 };
+
+/** Where Buzz keeps its Codex releases: the host's managed `codex` copies. */
+export type Releases = Readonly<{
+  platform(): Promise<Readonly<{ os: string; arch: string }>>;
+  install(version: string, url: string, sha256: string): Promise<unknown>;
+  use(version: string): Promise<unknown>;
+}>;
+
+/** `releases` over the host's managed copies of the `codex` process, with
+ * `codex.sh`'s lock, so older Buzz builds and this one switch one at a time. */
+export const managedReleases = (
+  platform: () => Promise<Readonly<{ os: string; arch: string }>>,
+  managed: HostManaged,
+): Releases => ({
+  platform,
+  install: (version, url, sha256) =>
+    managed.install("codex", { version, url, sha256, archive: "tar.gz" }),
+  use: (version) => managed.use("codex", version, { keep: [], lock: ".lock" }),
+});
 
 /** The `codex.sh` step, and its first arguments, behind each process the
  * plugin starts by name. */
 const STEPS: Readonly<Record<string, readonly string[]>> = {
   codex: ["run"],
   "app-server": ["run", "app-server"],
-  install: ["install"],
-  use: ["use"],
   adopt: ["adopt"],
   home: ["home"],
   login: ["login"],
   review: ["review"],
 };
-/** Starts `codex`, `app-server`, `install`, `use`, `adopt`, `home`,
+/** Starts `codex`, `app-server`, `adopt`, `home`,
  * `login` and `review` as steps of `codex.sh`, which the manifest grants as `bash -c`; other
  * processes start as declared. */
 export const withScript =
@@ -248,6 +269,7 @@ export class CodexSetup {
   constructor(
     private readonly spawn: Spawn | undefined,
     private readonly request?: Request,
+    private readonly releases?: Releases,
   ) {}
 
   snapshot = () => this.state;
@@ -394,10 +416,24 @@ export class CodexSetup {
     if (code !== 0) throw new Error(`${label} ended (${code ?? "stopped"}).`);
   }
 
+  /** Waits for a host step, which can't be stopped once started; a cancel
+   * stops what would follow it. */
+  private async download(work: Promise<unknown>, label: string) {
+    if (this.cancelled) throw new Error(`${label} ended (stopped).`);
+    try {
+      await work;
+    } catch (error) {
+      throw new Error(`${label} failed: ${message(error)}`);
+    }
+    if (this.cancelled) throw new Error(`${label} ended (stopped).`);
+  }
+
   /** Downloads the latest release, checks it against its published checksum,
    * tests it, and only then makes it the one new sessions start. */
   private async install(spawn: Spawn) {
-    if (!this.request) throw new Error("Codex downloads need the desktop app");
+    const releases = this.releases;
+    if (!this.request || !releases)
+      throw new Error("Codex downloads need the desktop app");
     const status = await checkCodex(spawn);
     const current = "version" in status ? status.version : undefined;
     const response = await this.request({ url: `${RELEASES}/channels/latest` });
@@ -415,8 +451,8 @@ export class CodexSetup {
       throw new Error("releases.openai.com did not name a release");
     if (latest === current || this.refused.has(latest) || this.cancelled)
       return;
-    const target =
-      TARGETS[(await collect(spawn, "platform", [])).stdout.trim()];
+    const { os, arch } = await releases.platform();
+    const target = TARGETS[`${os} ${arch}`];
     if (!target) throw new Error("Codex is not available for this computer");
     const asset = `codex-package-${target}.tar.gz`;
     const digest = release.assets?.find((item) => item.name === asset)?.digest;
@@ -425,7 +461,14 @@ export class CodexSetup {
     if (!/^[0-9a-f]{64}$/.test(checksum))
       throw new Error(`Codex ${latest} lists no checksum for ${target}`);
     this.log(`Downloading Codex ${latest}…\n`);
-    await this.step(spawn, "install", [latest, target, checksum], "Download");
+    await this.download(
+      releases.install(
+        latest,
+        `${RELEASES}/releases/${latest}/${asset}`,
+        checksum,
+      ),
+      "Download",
+    );
     this.log(`Testing Codex ${latest}…\n`);
     try {
       await testRelease(spawn, latest);
@@ -437,7 +480,7 @@ export class CodexSetup {
       });
       throw new Error(reason);
     }
-    await this.step(spawn, "use", [latest], "Switching");
+    await this.download(releases.use(latest), "Switching");
     this.set({ notice: undefined });
     this.log(`Codex ${latest} is installed.\n`);
   }

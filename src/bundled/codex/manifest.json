@@ -37,9 +37,10 @@
         "args": ["-c"]
       },
       {
-        "id": "platform",
-        "program": "uname",
-        "args": ["-sm"]
+        "id": "codex",
+        "program": "codex",
+        "agentEnv": true,
+        "managed": { "dir": "codex", "entry": "bin/codex" }
       },
       {
         "id": "read",

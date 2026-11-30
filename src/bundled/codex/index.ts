@@ -11,7 +11,13 @@ import { CodexLogoIcon } from "../../shared/design-system/icons";
 import { type Config, config, defaults, validWorkspace } from "./config";
 import { codexRun, TYPE_ID } from "./run";
 import { CodexRuntime } from "./runtime";
-import { CodexSetup, explainTurn, reviewHome, withScript } from "./setup";
+import {
+  CodexSetup,
+  explainTurn,
+  managedReleases,
+  reviewHome,
+  withScript,
+} from "./setup";
 import { CodexProvider, createTabs } from "./tabs";
 import { readUsage } from "./usage";
 import { reviewModel } from "./security-review";
@@ -37,7 +43,15 @@ export const apply: PluginModule["apply"] = (ctx) => {
   if (!isTauri() || !/Mac|Linux/i.test(navigator.platform)) return;
   const spawn = ctx.host.spawn && withScript(ctx.host.spawn.bind(ctx.host));
   const readFile = ctx.host.readFile?.bind(ctx.host);
-  const setup = new CodexSetup(spawn, (input) => ctx.host.request(input));
+  const releases =
+    ctx.host.platform &&
+    ctx.host.managed &&
+    managedReleases(ctx.host.platform.bind(ctx.host), ctx.host.managed);
+  const setup = new CodexSetup(
+    spawn,
+    (input) => ctx.host.request(input),
+    releases,
+  );
   const start =
     spawn ??
     (async () => {

@@ -601,6 +601,7 @@ fn bundled_harnesses_declare_exactly_their_agent_processes() {
     declared.sort();
     let expected: Vec<(String, String)> = [
         ("buzz.claude-code", "claude"),
+        ("buzz.codex", "codex"),
         ("buzz.codex", "codex-sh"),
         ("buzz.goose", "goose"),
         ("buzz.pi", "node"),

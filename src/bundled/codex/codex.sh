@@ -3,8 +3,6 @@
 # with one of these steps:
 #
 #   run [ARGS...]                  runs the copy in use with ARGS, in Buzz's home
-#   install VERSION TARGET SHA256  downloads a release and checks it
-#   use VERSION                    makes a downloaded release the one in use
 #   adopt THREAD                   copies a thread Buzz saved in the user's
 #                                  Codex home into Buzz's
 #   home                           prints Buzz's Codex home
@@ -33,15 +31,6 @@ chatgpt_workspace() {
   id=$(sed -n 's/^ *"account_id": "\(.*\)",\{0,1\}$/\1/p' "$1" 2>/dev/null) || return
   grep -q '^ *"auth_mode": "chatgpt",\{0,1\}$' "$1" &&
     case "$id" in "" | *[!0-9A-Za-z_-]*) false ;; *) printf '%s\n' "$id" ;; esac
-}
-
-# Whether release $1 is newer than release $2.
-newer() {
-  awk -v a="$1" -v b="$2" 'BEGIN {
-    split(a, x, "."); split(b, y, ".")
-    for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0)
-    exit 1
-  }'
 }
 
 # Holds an exclusive lock on file $1 through descriptor 9 until it closes. The
@@ -128,54 +117,6 @@ run)
     # then start the one `current` names now.
     [ -z "${BUZZ_CODEX_VERSION:-}" ] &&
       [ "$(cat "$dir/current" 2>/dev/null)" != "$version" ] || exit 127
-  done
-  ;;
-install)
-  version="$1" target="$2" checksum="$3"
-  valid "$version" || { echo "Invalid version" >&2; exit 2; }
-  case "$target" in
-  aarch64-apple-darwin | x86_64-apple-darwin | \
-    aarch64-unknown-linux-musl | x86_64-unknown-linux-musl) ;;
-  *) echo "Unsupported platform" >&2; exit 2 ;;
-  esac
-  # Each download unpacks in its own hidden folder, so two Buzz builds
-  # updating at once do not write over each other, and a stopped one leaves
-  # nothing.
-  part="$dir/.install.$$"
-  mkdir -p "$part/package"
-  trap 'rm -rf "$part"' EXIT
-  trap 'exit 143' INT TERM
-  # Give up on a stalled download rather than holding the update forever.
-  curl -fsSL --speed-limit 1024 --speed-time 60 -o "$part/package.tar.gz" \
-    "https://releases.openai.com/codex/releases/$version/codex-package-$target.tar.gz"
-  # The release's published checksum, which the plugin passes in.
-  actual=$( (shasum -a 256 "$part/package.tar.gz" 2>/dev/null ||
-    sha256sum "$part/package.tar.gz") | cut -d" " -f1)
-  [ "$actual" = "$checksum" ] || { echo "The download did not match its checksum" >&2; exit 1; }
-  tar -xzf "$part/package.tar.gz" -C "$part/package"
-  test -x "$part/package/bin/codex"
-  # A rename, so a session starting now sees no folder or the whole release.
-  # Another build that already installed this release keeps its folder.
-  [ -d "$dir/$version" ] || mv "$part/package" "$dir/$version"
-  ;;
-use)
-  version="$1"
-  valid "$version" || { echo "Invalid version" >&2; exit 2; }
-  # One switch at a time across Buzz builds, so none prunes the release
-  # another just switched to.
-  lock "$dir/.lock"
-  # Checked under the lock: another build may have pruned it meanwhile.
-  test -x "$dir/$version/bin/codex" ||
-    { echo "Codex $version is no longer downloaded" >&2; exit 1; }
-  previous=$(cat "$dir/current" 2>/dev/null || true)
-  printf %s "$version" >"$dir/current.$$"
-  mv -f "$dir/current.$$" "$dir/current"
-  # Keep the new release, the one before it to fall back to, and any newer
-  # one, which another build may be testing; remove the rest.
-  for folder in "$dir"/*/; do
-    folder=$(basename "$folder")
-    [ "$folder" = "$version" ] || [ "$folder" = "$previous" ] ||
-      newer "$folder" "$version" || rm -rf "${dir:?}/$folder"
   done
   ;;
 adopt)
