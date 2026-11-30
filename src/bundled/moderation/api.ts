@@ -8,12 +8,14 @@ import {
 } from "../../features/communities/invite-link";
 import {
   MAINTAINER,
+  MODERATOR,
   type Member,
   type Role,
 } from "../../features/communities/roster";
 
 export {
   MAINTAINER,
+  MODERATOR,
   MEMBERSHIP_KIND,
   membersFromSnapshot,
   type Member,
@@ -48,15 +50,18 @@ export type MemberChange =
   | { action: "remove"; pubkey: string }
   | { action: "grant"; pubkey: string; grant: string; enabled: boolean };
 
-export type Action =
-  | "promote"
-  | "demote"
-  | "appoint-maintainer"
-  | "remove-maintainer"
-  | "remove";
+/** Grant toggles: each names the grant it sets and whether it sets or clears it. */
+export const GRANT_ACTIONS = {
+  "appoint-maintainer": { grant: MAINTAINER, enabled: true },
+  "remove-maintainer": { grant: MAINTAINER, enabled: false },
+  "appoint-moderator": { grant: MODERATOR, enabled: true },
+  "remove-moderator": { grant: MODERATOR, enabled: false },
+} as const;
+export type GrantAction = keyof typeof GRANT_ACTIONS;
+export type Action = "promote" | "demote" | GrantAction | "remove";
 /** Actions the relay's permission matrix would allow `actor` to take on
- * `target`. Owners and admins appoint maintainers among ordinary members;
- * owners and admins already hold everything a maintainer can do. */
+ * `target`. Owners and admins appoint maintainers and moderators among
+ * ordinary members; owners and admins already hold everything either can do. */
 export function allowedActions(
   actor: Role | undefined,
   target: Member,
@@ -64,21 +69,16 @@ export function allowedActions(
 ): Action[] {
   if (self || target.role === "owner") return [];
   if (actor !== "owner" && actor !== "admin") return [];
-  const maintainer: Action[] =
+  const grants: Action[] =
     target.role === "member"
-      ? [
-          target.grants.includes(MAINTAINER)
-            ? "remove-maintainer"
-            : "appoint-maintainer",
-        ]
+      ? [MAINTAINER, MODERATOR].map(
+          (grant) =>
+            `${target.grants.includes(grant) ? "remove" : "appoint"}-${grant}` as GrantAction,
+        )
       : [];
   if (actor === "admin")
-    return target.role === "member" ? [...maintainer, "remove"] : [];
-  return [
-    target.role === "admin" ? "demote" : "promote",
-    ...maintainer,
-    "remove",
-  ];
+    return target.role === "member" ? [...grants, "remove"] : [];
+  return [target.role === "admin" ? "demote" : "promote", ...grants, "remove"];
 }
 
 export const mintInvite = (

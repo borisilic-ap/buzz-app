@@ -153,6 +153,84 @@ export function communitySettingsCommand(
   };
 }
 
+const MAX_TIMEOUT = 365 * 24 * 60 * 60;
+const MAX_REASON = 500;
+
+/** Unsigned moderation command: remove one message (9005), or time a member
+ * out until `until` (9042) or lift it early (9043). The relay records a
+ * removal's reason from `public_reason` and a timeout's from `reason`. */
+export function moderationCommand(
+  value: unknown,
+  now = Math.floor(Date.now() / 1000),
+) {
+  const { action, channel, event, pubkey, until, reason, ...rest } = (value ??
+    {}) as Record<string, unknown>;
+  const hex = (key: unknown) =>
+    typeof key === "string" && /^[0-9a-f]{64}$/.test(key);
+  const reasonTags = (name: string) =>
+    typeof reason === "string" && reason.trim()
+      ? [[name, reason.trim().slice(0, MAX_REASON)]]
+      : [];
+  if (
+    Object.keys(rest).length ||
+    (reason !== undefined && typeof reason !== "string")
+  )
+    throw new Error("Invalid moderation request");
+  if (
+    action === "remove" &&
+    typeof channel === "string" &&
+    new RegExp(`^${UUID}$`).test(channel) &&
+    hex(event) &&
+    pubkey === undefined &&
+    until === undefined
+  )
+    return {
+      kind: 9005,
+      content: "",
+      created_at: now,
+      tags: [
+        ["h", channel],
+        ["e", event as string],
+        ...reasonTags("public_reason"),
+      ],
+    };
+  if (
+    action === "timeout" &&
+    hex(pubkey) &&
+    channel === undefined &&
+    event === undefined &&
+    typeof until === "number" &&
+    Number.isSafeInteger(until) &&
+    until > now &&
+    until <= now + MAX_TIMEOUT
+  )
+    return {
+      kind: 9042,
+      content: "",
+      created_at: now,
+      tags: [
+        ["p", pubkey as string],
+        ["expiration", String(until)],
+        ...reasonTags("reason"),
+      ],
+    };
+  if (
+    action === "untimeout" &&
+    hex(pubkey) &&
+    channel === undefined &&
+    event === undefined &&
+    until === undefined &&
+    reason === undefined
+  )
+    return {
+      kind: 9043,
+      content: "",
+      created_at: now,
+      tags: [["p", pubkey as string]],
+    };
+  throw new Error("Invalid moderation request");
+}
+
 // Exact relay refusals (buzz-relay relay_admin.rs, ingest.rs, api/invites.rs).
 // Anything else, including database/internal text, stays a generic summary.
 const REASONS = new Set([
@@ -165,6 +243,8 @@ const REASONS = new Set([
   "invalid: cannot change your own role",
   "invalid: cannot change the relay owner's role",
   "invalid: cannot set role to owner",
+  "restricted: moderator access required",
+  "invalid: deletion target not found or not deletable by you",
   "blocked: you are banned from this community",
   "only relay owners and admins can create invites",
   "only relay owners and admins can list invites",

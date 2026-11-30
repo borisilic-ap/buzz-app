@@ -88,6 +88,7 @@ it("offers only actions the relay permission matrix allows", () => {
   expect(allowedActions("owner", m("member"), false)).toEqual([
     "promote",
     "appoint-maintainer",
+    "appoint-moderator",
     "remove",
   ]);
   expect(allowedActions("owner", m("admin"), false)).toEqual([
@@ -98,12 +99,12 @@ it("offers only actions the relay permission matrix allows", () => {
   expect(allowedActions("owner", m("admin"), true)).toEqual([]);
   expect(allowedActions("admin", m("member"), false)).toEqual([
     "appoint-maintainer",
+    "appoint-moderator",
     "remove",
   ]);
-  expect(allowedActions("admin", m("member", ["maintainer"]), false)).toEqual([
-    "remove-maintainer",
-    "remove",
-  ]);
+  expect(
+    allowedActions("admin", m("member", ["maintainer", "moderator"]), false),
+  ).toEqual(["remove-maintainer", "remove-moderator", "remove"]);
   expect(allowedActions("admin", m("admin"), false)).toEqual([]);
   expect(allowedActions("member", m("member"), false)).toEqual([]);
   expect(allowedActions(undefined, m("member"), false)).toEqual([]);
@@ -337,6 +338,36 @@ it("lets an admin appoint a maintainer and limit channel creation", async () => 
     enabled: true,
   });
   expect(await screen.findByText(/Member · Maintainer/)).toBeVisible();
+
+  await user.click(
+    (
+      await screen.findAllByRole("button", { name: /^Actions for / })
+    )[0] as HTMLElement,
+  );
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Make moderator" }),
+  );
+  read.mockResolvedValue([
+    snapshot([
+      ...roster,
+      ["grant", member, "maintainer"],
+      ["grant", member, "moderator"],
+    ]),
+  ]);
+  await user.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", {
+      name: "Make moderator",
+    }),
+  );
+  expect(calls.filter((c) => c.route === "member").at(-1)?.body).toEqual({
+    action: "grant",
+    pubkey: member,
+    grant: "moderator",
+    enabled: true,
+  });
+  expect(
+    await screen.findByText(/Member · Maintainer · Moderator/),
+  ).toBeVisible();
 
   const choice = screen.getByRole("button", {
     name: "Choose who can create channels",

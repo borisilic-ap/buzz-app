@@ -227,6 +227,8 @@ import TablerFileTextIcon from "@tabler/icons-react/dist/esm/icons/IconFileText.
 export const FileTextIcon = defineIcon("tabler", TablerFileTextIcon);
 import TablerFlagIcon from "@tabler/icons-react/dist/esm/icons/IconFlag.mjs";
 export const FlagIcon = defineIcon("tabler", TablerFlagIcon);
+import TablerGavelIcon from "@tabler/icons-react/dist/esm/icons/IconGavel.mjs";
+export const GavelIcon = defineIcon("tabler", TablerGavelIcon);
 import TablerFolderOpenIcon from "@tabler/icons-react/dist/esm/icons/IconFolderOpen.mjs";
 export const FolderOpenIcon = defineIcon("tabler", TablerFolderOpenIcon);
 import TablerFolderPlusIcon from "@tabler/icons-react/dist/esm/icons/IconFolderPlus.mjs";

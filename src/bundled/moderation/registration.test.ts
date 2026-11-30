@@ -1,4 +1,5 @@
 import { provideNavigation } from "../../features/navigation/service";
+import { ConversationService } from "../../features/conversation/service";
 import { Context } from "@deepseek-ai/cordis";
 import { expect, it, vi } from "vitest";
 import { MEMBERSHIP_SECTION } from "../../features/communities/CommunityPickerItem";
@@ -72,6 +73,7 @@ it("registers the Membership card under the key the community rail opens", async
   );
   root.provide("adminAccess", access);
   const cards = new SettingsCardsService(root);
+  new ConversationService(root);
   const releaseVisibility = cards.retainVisibility();
   const fiber = root
     .extend({ pluginOwner: { id: manifest.id, revision: "one" } })

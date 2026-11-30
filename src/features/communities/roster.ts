@@ -10,6 +10,7 @@ export type Member = { pubkey: string; role: Role; grants: readonly Grant[] };
 
 export const MEMBERSHIP_KIND = 13534;
 export const MAINTAINER: Grant = "maintainer";
+export const MODERATOR: Grant = "moderator";
 const ROLES: readonly string[] = ["owner", "admin", "member"];
 const GRANT = /^[a-z][a-z0-9_-]{0,31}$/;
 

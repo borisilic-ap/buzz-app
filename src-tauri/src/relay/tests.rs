@@ -222,6 +222,47 @@ fn member_commands_sign_only_the_broker_shape() {
     }
 }
 
+#[test]
+fn moderation_commands_sign_only_the_broker_shape() {
+    let command = |kind: u16, tags: &[&[&str]]| EventTemplate {
+        kind,
+        created_at: 100,
+        content: String::new(),
+        tags: tags
+            .iter()
+            .map(|tag| tag.iter().map(|value| value.to_string()).collect())
+            .collect(),
+    };
+    let key = "a".repeat(64);
+    let channel = "123e4567-e89b-12d3-a456-426614174000";
+    let p: &[&str] = &["p", &key];
+    let h: &[&str] = &["h", channel];
+    let e: &[&str] = &["e", &key];
+    for accepted in [
+        command(9005, &[h, e]),
+        command(9005, &[h, e, &["public_reason", "spam"]]),
+        command(9042, &[p, &["expiration", "3700"]]),
+        command(9042, &[p, &["expiration", "3700"], &["reason", "spam"]]),
+        command(9043, &[p]),
+    ] {
+        assert!(validate_event("https://relay.test", &accepted).is_ok());
+    }
+    for rejected in [
+        command(9005, &[e, h]),
+        command(9005, &[&["h", "general"], e]),
+        command(9005, &[h, e, e]),
+        command(9005, &[h, e, &["reason", "spam"]]),
+        command(9042, &[p]),
+        command(9042, &[p, &["expiration", "99"]]),
+        command(9042, &[p, &["expiration", "3700"], &["reason", " "]]),
+        command(9043, &[p, &["reason", "spam"]]),
+        // Bans stay outside this surface.
+        command(9040, &[p]),
+    ] {
+        assert!(validate_event("https://relay.test", &rejected).is_err());
+    }
+}
+
 fn fixture_server(response: String) -> (Url, std::thread::JoinHandle<(String, String)>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = Url::parse(&format!("http://{}/query", listener.local_addr().unwrap())).unwrap();

@@ -474,6 +474,10 @@ fn validate_event(community: &str, event: &EventTemplate) -> Result<()> {
         if !valid_member_command(event) {
             return Err("Invalid member change".into());
         }
+    } else if matches!(event.kind, 9005 | 9042 | 9043) {
+        if !valid_moderation_command(event) {
+            return Err("Invalid moderation request".into());
+        }
     } else if !matches!(
         event.kind,
         0 | 7 | 9 | 1984 | 9000 | 9001 | 20001 | 30030 | 30177 | 30315 | 40003 | 42000 | 45010
@@ -504,6 +508,34 @@ fn valid_member_command(event: &EventTemplate) -> bool {
             (9030 | 9032, [p, r]) => target(p) && role(r),
             (9034, [p, g]) => target(p) && grant(g),
             (9037, [c]) => creation(c),
+            _ => false,
+        }
+}
+
+/** Match `moderationCommand` in `src/features/communities/admin-protocol.ts`;
+ * the relay decides authority. */
+fn valid_moderation_command(event: &EventTemplate) -> bool {
+    let reason = |tags: &[Vec<String>], expected: &str| match tags {
+        [] => true,
+        [tag] => {
+            matches!(tag.as_slice(), [name, text] if name == expected && !text.trim().is_empty() && text.chars().count() <= 500)
+        }
+        _ => false,
+    };
+    let key = |tag: &[String], expected: &str| matches!(tag, [name, value] if name == expected && hex_key(value));
+    event.content.is_empty()
+        && match (event.kind, event.tags.as_slice()) {
+            (9005, [h, e, rest @ ..]) => {
+                matches!(h.as_slice(), [name, channel] if name == "h" && channel_writes::uuid(channel))
+                    && key(e, "e")
+                    && reason(rest, "public_reason")
+            }
+            (9042, [p, until, rest @ ..]) => {
+                key(p, "p")
+                    && matches!(until.as_slice(), [name, at] if name == "expiration" && at.parse::<u64>().is_ok_and(|at| at > event.created_at))
+                    && reason(rest, "reason")
+            }
+            (9043, [p]) => key(p, "p"),
             _ => false,
         }
 }
