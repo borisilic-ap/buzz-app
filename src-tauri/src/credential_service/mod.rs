@@ -120,6 +120,7 @@ struct Budget {
 impl Caller {
     /// Whether any request has spent from its budgets.
     #[cfg(test)]
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn spent(&self) -> bool {
         self.budgets.iter().any(|budget| budget.tokens < BURST)
     }
