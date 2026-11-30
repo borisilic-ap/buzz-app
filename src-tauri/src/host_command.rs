@@ -1309,7 +1309,7 @@ mod windows_tests {
         fs::write(
             &script,
             format!(
-                "$child = Start-Process -FilePath ping.exe -ArgumentList '-n 30 127.0.0.1' -PassThru -WindowStyle Hidden\n[System.IO.File]::WriteAllText('{marker_literal}', [string]$child.Id)\n$child.WaitForExit()\n"
+                "try {{\n$child = Start-Process -FilePath ping.exe -ArgumentList '-n 60 127.0.0.1' -PassThru -WindowStyle Hidden\n[System.IO.File]::WriteAllText('{marker_literal}', [string]$child.Id)\n$child.WaitForExit()\n}} catch {{\n[System.IO.File]::WriteAllText('{marker_literal}.err', [string]$_)\n}}\n"
             ),
         )
         .unwrap();
@@ -1317,7 +1317,8 @@ mod windows_tests {
     }
 
     async fn descendant_id(marker: &Path) -> u32 {
-        tokio::time::timeout(Duration::from_secs(8), async {
+        // A cold PowerShell start on a busy CI runner can take several seconds.
+        let deadline = tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 if let Ok(process_id) = fs::read_to_string(marker) {
                     if let Ok(process_id) = process_id.parse::<u32>() {
@@ -1327,8 +1328,9 @@ mod windows_tests {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
-        .await
-        .expect("descendant did not start")
+        .await;
+        let error = fs::read_to_string(marker.with_extension("pid.err")).unwrap_or_default();
+        deadline.unwrap_or_else(|_| panic!("descendant did not start: {error}"))
     }
 
     fn assert_descendant_exited(process_id: u32) {
@@ -1398,7 +1400,7 @@ mod windows_tests {
                     "-File".into(),
                     script.to_string_lossy().into_owned(),
                 ],
-                Duration::from_secs(10),
+                Duration::from_secs(60),
                 &[],
                 &effective_path(),
                 super::DEFAULT_HOST_COMMAND_OUTPUT_BYTES,
@@ -1427,7 +1429,7 @@ mod windows_tests {
                     "-File".into(),
                     script.to_string_lossy().into_owned(),
                 ],
-                Duration::from_secs(5),
+                Duration::from_secs(40),
                 &[],
                 &effective_path(),
                 super::DEFAULT_HOST_COMMAND_OUTPUT_BYTES,
