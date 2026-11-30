@@ -4059,3 +4059,15 @@ it("saves proposed model and effort overrides for a verified execution target", 
     ),
   );
 });
+
+it("renders host rows outside the settings form", () => {
+  const { SettingsTab } = fixture().tabs;
+  render(
+    <SettingsTab
+      {...fixture().props()}
+      settingsSection="runtime"
+      settingsContent={<p data-testid="host-rows" />}
+    />,
+  );
+  expect(screen.getByTestId("host-rows").closest("form")).toBeNull();
+});

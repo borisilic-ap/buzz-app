@@ -785,3 +785,19 @@ it("blocks an unsupported proposal effort and lets the owner clear it", async ()
     expect.objectContaining({ model: "", effort: "" }),
   );
 });
+
+it("renders host rows outside the settings form", () => {
+  const { SettingsTab } = createTabs({
+    setup: new PiSetup(fakePi()),
+    runtime: fakeRuntime(),
+  });
+  render(
+    <SettingsTab
+      agent={AGENT}
+      save={vi.fn()}
+      settingsSection="runtime"
+      settingsContent={<p data-testid="host-rows" />}
+    />,
+  );
+  expect(screen.getByTestId("host-rows").closest("form")).toBeNull();
+});

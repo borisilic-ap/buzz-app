@@ -1550,114 +1550,120 @@ export function createTabs({
       }
     };
     return (
-      <form
-        id={form}
-        className="grid gap-4 [container-type:inline-size]"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void submit();
-        }}
-      >
-        {error && (
-          <p
-            ref={saveErrorRef}
-            tabIndex={-1}
-            role="alert"
-            className="buzz-field-error"
-          >
-            {error}
-          </p>
-        )}
-        {settingsSection !== "runtime" && (
-          <>
-            <SettingsGroup>
-              {candidatesFor("goose").length ? (
-                <AISettings
-                  automatic={following}
-                  harnessIcon={GooseLogoIcon}
-                  {...runsOnDetails(
-                    { title: "Goose", icon: GooseLogoIcon },
-                    resolved,
-                    automaticRoute,
-                  )}
-                  onChange={(on) =>
-                    // Manual starts from the recommendation it ran on, or
-                    // from its Automatic route on that provider.
-                    setDraft(
-                      on
-                        ? readConfig(withRecommended(draft))
-                        : offRecommended(
-                            automaticRoute
-                              ? {
-                                  ...running(draft, resolved),
-                                  model: routeModel(automaticRoute.id),
-                                  effort: "",
-                                }
-                              : running(draft, resolved),
-                          ),
-                    )
-                  }
-                >
-                  {manual}
-                </AISettings>
-              ) : (
-                manual
-              )}
-              <CompactionField
-                value={draft.compactAt}
-                disabled={saving}
-                onChange={(value) => setDraft(withCompactAt(draft, value))}
-              />
-            </SettingsGroup>
-            <AgentInstructions
-              value={draft.instructions}
-              disabled={false}
-              onChange={(instructions) => setDraft({ ...draft, instructions })}
-            />
-          </>
-        )}
-        {settingsSection !== "identity" && (
-          <>
-            <ProviderSetup
-              choice={running(draft, resolved)}
-              onSaved={() => setProviderRevision((value) => value + 1)}
-            />
-            <Field
-              label="Workspace"
-              description="The folder goose works in. Use ~/ for your home folder."
+      <div className="grid gap-4 [container-type:inline-size]">
+        <form
+          id={form}
+          className="grid gap-4 [container-type:inline-size]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
+          {error && (
+            <p
+              ref={saveErrorRef}
+              tabIndex={-1}
+              role="alert"
+              className="buzz-field-error"
             >
-              <Input
-                value={draft.workspace}
-                onValueChange={(workspace) => setDraft({ ...draft, workspace })}
-              />
-            </Field>
-            <Select
-              label="Session scope"
-              description="Choose how your agent uses sessions to keep context."
-              variant="preference"
-              value={draft.scope}
-              groups={SCOPES}
-              onValueChange={(value) =>
-                setDraft({
-                  ...draft,
-                  scope: sessionScope(value),
-                })
-              }
-            />
-          </>
-        )}
-        {settingsHost?.proposedModelOrEffort &&
-          (draft.model || draft.effort) && (
-            <ClearModelOverrides
-              disabled={saving}
-              onClick={() =>
-                setDraft(offRecommended({ ...draft, model: "", effort: "" }))
-              }
-            />
+              {error}
+            </p>
           )}
-        <AgentSaveButton form={form} saving={saving} disabled={!changed} />
+          {settingsSection !== "runtime" && (
+            <>
+              <SettingsGroup>
+                {candidatesFor("goose").length ? (
+                  <AISettings
+                    automatic={following}
+                    harnessIcon={GooseLogoIcon}
+                    {...runsOnDetails(
+                      { title: "Goose", icon: GooseLogoIcon },
+                      resolved,
+                      automaticRoute,
+                    )}
+                    onChange={(on) =>
+                      // Manual starts from the recommendation it ran on, or
+                      // from its Automatic route on that provider.
+                      setDraft(
+                        on
+                          ? readConfig(withRecommended(draft))
+                          : offRecommended(
+                              automaticRoute
+                                ? {
+                                    ...running(draft, resolved),
+                                    model: routeModel(automaticRoute.id),
+                                    effort: "",
+                                  }
+                                : running(draft, resolved),
+                            ),
+                      )
+                    }
+                  >
+                    {manual}
+                  </AISettings>
+                ) : (
+                  manual
+                )}
+                <CompactionField
+                  value={draft.compactAt}
+                  disabled={saving}
+                  onChange={(value) => setDraft(withCompactAt(draft, value))}
+                />
+              </SettingsGroup>
+              <AgentInstructions
+                value={draft.instructions}
+                disabled={false}
+                onChange={(instructions) =>
+                  setDraft({ ...draft, instructions })
+                }
+              />
+            </>
+          )}
+          {settingsSection !== "identity" && (
+            <>
+              <ProviderSetup
+                choice={running(draft, resolved)}
+                onSaved={() => setProviderRevision((value) => value + 1)}
+              />
+              <Field
+                label="Workspace"
+                description="The folder goose works in. Use ~/ for your home folder."
+              >
+                <Input
+                  value={draft.workspace}
+                  onValueChange={(workspace) =>
+                    setDraft({ ...draft, workspace })
+                  }
+                />
+              </Field>
+              <Select
+                label="Session scope"
+                description="Choose how your agent uses sessions to keep context."
+                variant="preference"
+                value={draft.scope}
+                groups={SCOPES}
+                onValueChange={(value) =>
+                  setDraft({
+                    ...draft,
+                    scope: sessionScope(value),
+                  })
+                }
+              />
+            </>
+          )}
+          {settingsHost?.proposedModelOrEffort &&
+            (draft.model || draft.effort) && (
+              <ClearModelOverrides
+                disabled={saving}
+                onClick={() =>
+                  setDraft(offRecommended({ ...draft, model: "", effort: "" }))
+                }
+              />
+            )}
+          <AgentSaveButton form={form} saving={saving} disabled={!changed} />
+        </form>
         {settingsSection !== "identity" && settingsContent}
-      </form>
+      </div>
     );
   }
 

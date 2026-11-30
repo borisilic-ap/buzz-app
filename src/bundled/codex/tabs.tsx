@@ -1762,200 +1762,206 @@ export function createTabs(
       </>
     );
     return (
-      <form
-        id={form}
-        className="grid gap-4 [container-type:inline-size]"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void submit();
-        }}
-      >
-        {error && (
-          <p
-            ref={saveErrorRef}
-            tabIndex={-1}
-            role="alert"
-            className="buzz-field-error"
-          >
-            {error}
-          </p>
-        )}
-        {settingsSection !== "runtime" && (
-          <>
-            <SettingsGroup>
-              {candidatesFor("codex").length ? (
-                <AISettings
-                  automatic={following}
-                  harnessIcon={CodexLogoIcon}
-                  disabled={saving}
-                  {...runsOnDetails(
-                    { title: "Codex", icon: CodexLogoIcon },
-                    resolved,
-                    automaticRoute,
-                  )}
-                  onChange={(on) =>
-                    // Manual starts from the recommendation it ran on.
-                    setDraft(
-                      on
-                        ? readConfig(withRecommended(draft))
-                        : offRecommended(
-                            // Or from its Automatic route.
-                            automaticRoute
-                              ? {
-                                  ...draft,
-                                  model: routeModel(automaticRoute.id),
-                                  effort: "",
-                                }
-                              : followRecommended(draft, draft, resolved),
-                          ),
-                    )
-                  }
-                >
-                  {settingsHost?.typeControl?.(configChanged)}
-                  {customization}
-                </AISettings>
-              ) : (
-                <>
-                  {settingsHost?.typeControl?.(configChanged)}
-                  {customization}
-                </>
-              )}
-              <CompactionField
-                value={draft.compactAt}
-                disabled={saving}
-                onChange={(value) => setDraft(withCompactAt(draft, value))}
-              />
-            </SettingsGroup>
-            <AgentInstructions
-              value={draft.instructions}
-              disabled={saving}
-              onChange={(instructions) => setDraft({ ...draft, instructions })}
-            />
-          </>
-        )}
-        {settingsSection !== "identity" && (
-          <>
-            <Field
-              label="Workspace"
-              description={
-                bound
-                  ? "The adapter selects a workspace for each conversation session."
-                  : "Codex starts here with full access to your files and network. Buzz tools run inside the app. Inherited MCP tools are disabled."
-              }
+      <div className="grid gap-4 [container-type:inline-size]">
+        <form
+          id={form}
+          className="grid gap-4 [container-type:inline-size]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
+          {error && (
+            <p
+              ref={saveErrorRef}
+              tabIndex={-1}
+              role="alert"
+              className="buzz-field-error"
             >
-              <Input
-                value={
-                  bound ? "Selected when the session starts" : draft.workspace
-                }
-                readOnly={!!bound}
-                placeholder="~/.buzz"
+              {error}
+            </p>
+          )}
+          {settingsSection !== "runtime" && (
+            <>
+              <SettingsGroup>
+                {candidatesFor("codex").length ? (
+                  <AISettings
+                    automatic={following}
+                    harnessIcon={CodexLogoIcon}
+                    disabled={saving}
+                    {...runsOnDetails(
+                      { title: "Codex", icon: CodexLogoIcon },
+                      resolved,
+                      automaticRoute,
+                    )}
+                    onChange={(on) =>
+                      // Manual starts from the recommendation it ran on.
+                      setDraft(
+                        on
+                          ? readConfig(withRecommended(draft))
+                          : offRecommended(
+                              // Or from its Automatic route.
+                              automaticRoute
+                                ? {
+                                    ...draft,
+                                    model: routeModel(automaticRoute.id),
+                                    effort: "",
+                                  }
+                                : followRecommended(draft, draft, resolved),
+                            ),
+                      )
+                    }
+                  >
+                    {settingsHost?.typeControl?.(configChanged)}
+                    {customization}
+                  </AISettings>
+                ) : (
+                  <>
+                    {settingsHost?.typeControl?.(configChanged)}
+                    {customization}
+                  </>
+                )}
+                <CompactionField
+                  value={draft.compactAt}
+                  disabled={saving}
+                  onChange={(value) => setDraft(withCompactAt(draft, value))}
+                />
+              </SettingsGroup>
+              <AgentInstructions
+                value={draft.instructions}
                 disabled={saving}
-                onValueChange={(workspace) => setDraft({ ...draft, workspace })}
+                onChange={(instructions) =>
+                  setDraft({ ...draft, instructions })
+                }
               />
-            </Field>
-            <Select
-              label="Session scope"
-              description="Choose how your agent uses sessions to keep context."
-              variant="preference"
-              value={draft.scope}
-              groups={SCOPES}
-              disabled={saving}
-              onValueChange={(value) =>
-                setDraft({
-                  ...draft,
-                  scope: sessionScope(value),
-                })
-              }
-            />
-            <VoicePreview
-              key={agent.key}
-              host={provider.previewHost}
-              previews={data?.previews}
-              accents={data?.accents}
-              voice={draft.voice ?? ""}
-              voices={
-                provider.snapshot().previewChecking
-                  ? undefined
-                  : data?.voices?.filter((voice) => !!data.previews?.[voice])
-              }
-              defaultVoice={data?.defaultVoice}
-              disabled={
-                saving || checking || !!provider.snapshot().voiceChecking
-              }
-              previewDisabled={!!bound}
-              previewLoading={provider.snapshot().previewChecking ?? false}
-              onCommit={async (voice) => {
-                if (settingsHost?.pendingSave) {
-                  setDraft(readConfig({ ...draft, voice }));
-                  return;
-                }
-                if (voice === (saved.voice ?? "")) return;
-                const next = voiceConfig(saved, voice);
-                voiceSave.current = next;
-                const revision = configRevision.current;
-                setError("");
-                setSaving(true);
-                try {
-                  await (agent.configBase
-                    ? save(next, { base: agent.configBase })
-                    : save(next));
-                  if (configRevision.current === revision)
-                    setDraft((current) => voiceConfig(current, voice));
-                } catch (reason) {
-                  // An unconfirmed write can still arrive through sync.
-                  setError(message(reason));
-                } finally {
-                  setSaving(false);
-                }
-              }}
-              onShown={() => {
-                if (local) provider.check();
-              }}
-            />
-            {data &&
-              !data.voices &&
-              !checking &&
-              !provider.snapshot().voiceChecking && (
-                <div className="grid justify-items-start gap-2">
-                  <p role="status" className="m-0 text-body-sm text-subtle">
-                    Voice choices could not be checked. Try again, update Codex,
-                    or choose Codex default.
-                  </p>
-                  <Button variant="ghost" onClick={check}>
-                    Check voices again
-                  </Button>
-                </div>
-              )}
-            {!bound && (
-              <SwitchPreferenceRow
-                label="Codex apps and plugins"
+            </>
+          )}
+          {settingsSection !== "identity" && (
+            <>
+              <Field
+                label="Workspace"
                 description={
-                  agent.protection
-                    ? "Protected agents never use Codex apps or plugins."
-                    : "The agent may use apps and plugins that are installed in Codex."
+                  bound
+                    ? "The adapter selects a workspace for each conversation session."
+                    : "Codex starts here with full access to your files and network. Buzz tools run inside the app. Inherited MCP tools are disabled."
                 }
-                checked={!!draft.apps && !agent.protection}
-                disabled={saving || !!agent.protection}
-                onCheckedChange={(checked) => {
-                  const { apps: _apps, ...rest } = draft;
-                  setDraft(checked ? { ...rest, apps: true } : rest);
+              >
+                <Input
+                  value={
+                    bound ? "Selected when the session starts" : draft.workspace
+                  }
+                  readOnly={!!bound}
+                  placeholder="~/.buzz"
+                  disabled={saving}
+                  onValueChange={(workspace) =>
+                    setDraft({ ...draft, workspace })
+                  }
+                />
+              </Field>
+              <Select
+                label="Session scope"
+                description="Choose how your agent uses sessions to keep context."
+                variant="preference"
+                value={draft.scope}
+                groups={SCOPES}
+                disabled={saving}
+                onValueChange={(value) =>
+                  setDraft({
+                    ...draft,
+                    scope: sessionScope(value),
+                  })
+                }
+              />
+              <VoicePreview
+                key={agent.key}
+                host={provider.previewHost}
+                previews={data?.previews}
+                accents={data?.accents}
+                voice={draft.voice ?? ""}
+                voices={
+                  provider.snapshot().previewChecking
+                    ? undefined
+                    : data?.voices?.filter((voice) => !!data.previews?.[voice])
+                }
+                defaultVoice={data?.defaultVoice}
+                disabled={
+                  saving || checking || !!provider.snapshot().voiceChecking
+                }
+                previewDisabled={!!bound}
+                previewLoading={provider.snapshot().previewChecking ?? false}
+                onCommit={async (voice) => {
+                  if (settingsHost?.pendingSave) {
+                    setDraft(readConfig({ ...draft, voice }));
+                    return;
+                  }
+                  if (voice === (saved.voice ?? "")) return;
+                  const next = voiceConfig(saved, voice);
+                  voiceSave.current = next;
+                  const revision = configRevision.current;
+                  setError("");
+                  setSaving(true);
+                  try {
+                    await (agent.configBase
+                      ? save(next, { base: agent.configBase })
+                      : save(next));
+                    if (configRevision.current === revision)
+                      setDraft((current) => voiceConfig(current, voice));
+                  } catch (reason) {
+                    // An unconfirmed write can still arrive through sync.
+                    setError(message(reason));
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+                onShown={() => {
+                  if (local) provider.check();
                 }}
               />
-            )}
-          </>
-        )}
-        {settingsHost?.proposedModelOrEffort &&
-          (draft.model || draft.effort) && (
-            <ClearModelOverrides
-              disabled={saving}
-              onClick={() =>
-                setDraft(offRecommended({ ...draft, model: "", effort: "" }))
-              }
-            />
+              {data &&
+                !data.voices &&
+                !checking &&
+                !provider.snapshot().voiceChecking && (
+                  <div className="grid justify-items-start gap-2">
+                    <p role="status" className="m-0 text-body-sm text-subtle">
+                      Voice choices could not be checked. Try again, update
+                      Codex, or choose Codex default.
+                    </p>
+                    <Button variant="ghost" onClick={check}>
+                      Check voices again
+                    </Button>
+                  </div>
+                )}
+              {!bound && (
+                <SwitchPreferenceRow
+                  label="Codex apps and plugins"
+                  description={
+                    agent.protection
+                      ? "Protected agents never use Codex apps or plugins."
+                      : "The agent may use apps and plugins that are installed in Codex."
+                  }
+                  checked={!!draft.apps && !agent.protection}
+                  disabled={saving || !!agent.protection}
+                  onCheckedChange={(checked) => {
+                    const { apps: _apps, ...rest } = draft;
+                    setDraft(checked ? { ...rest, apps: true } : rest);
+                  }}
+                />
+              )}
+            </>
           )}
-        <AgentSaveButton form={form} saving={saving} disabled={!changed} />
+          {settingsHost?.proposedModelOrEffort &&
+            (draft.model || draft.effort) && (
+              <ClearModelOverrides
+                disabled={saving}
+                onClick={() =>
+                  setDraft(offRecommended({ ...draft, model: "", effort: "" }))
+                }
+              />
+            )}
+          <AgentSaveButton form={form} saving={saving} disabled={!changed} />
+        </form>
         {settingsSection !== "identity" && settingsContent}
-      </form>
+      </div>
     );
   }
 

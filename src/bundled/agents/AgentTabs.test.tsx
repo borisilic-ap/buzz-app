@@ -31,40 +31,43 @@ function DraftSettings({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   return (
-    <form
-      id={form}
-      onSubmit={async (event) => {
-        event.preventDefault();
-        setSaving(true);
-        setError("");
-        try {
-          await save({ reply: value });
-          setSaved(value);
-        } catch {
-          setError("Save failed");
-        } finally {
-          setSaving(false);
-        }
-      }}
-    >
-      <label>
-        {settingsSection === "runtime" ? "Workspace" : "Instructions"}
-        <input
-          value={value}
-          onChange={(event) => setValue(event.target.value)}
+    <div className="grid gap-4">
+      <form
+        id={form}
+        onSubmit={async (event) => {
+          event.preventDefault();
+          setSaving(true);
+          setError("");
+          try {
+            await save({ reply: value });
+            setSaved(value);
+          } catch {
+            setError("Save failed");
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <label>
+          {settingsSection === "runtime" ? "Workspace" : "Instructions"}
+          <input
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+          />
+        </label>
+        {error && <p role="alert">{error}</p>}
+        <AgentSaveButton
+          form={form}
+          disabled={
+            value === "Invalid" ||
+            (value === saved && !settingsHost?.pendingSave)
+          }
+          dirty={value !== saved || Boolean(settingsHost?.pendingSave)}
+          saving={saving}
         />
-      </label>
-      {error && <p role="alert">{error}</p>}
+      </form>
       {settingsSection !== "identity" && settingsContent}
-      <AgentSaveButton
-        form={form}
-        disabled={
-          value === "Invalid" || (value === saved && !settingsHost?.pendingSave)
-        }
-        dirty={value !== saved || Boolean(settingsHost?.pendingSave)}
-        saving={saving}
-      />
-    </form>
+    </div>
   );
 }
 

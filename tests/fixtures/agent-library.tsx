@@ -69,28 +69,34 @@ function Settings({
   const [draft, setDraft] = useState(saved);
   const [saving, setSaving] = useState(false);
   return (
-    <form
-      id={form}
-      className="grid gap-4"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        setSaving(true);
-        try {
-          await save({ instructions: draft });
-        } finally {
-          setSaving(false);
-        }
-      }}
-    >
-      <p>
-        {"These settings apply when the agent starts its next turn. ".repeat(
-          40,
-        )}
-      </p>
-      <AgentInstructions value={draft} onChange={setDraft} />
+    <div className="grid gap-4">
+      <form
+        id={form}
+        className="grid gap-4"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          setSaving(true);
+          try {
+            await save({ instructions: draft });
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <p>
+          {"These settings apply when the agent starts its next turn. ".repeat(
+            40,
+          )}
+        </p>
+        <AgentInstructions value={draft} onChange={setDraft} />
+        <AgentSaveButton
+          form={form}
+          saving={saving}
+          disabled={draft === saved}
+        />
+      </form>
       {settingsSection === "runtime" && settingsContent}
-      <AgentSaveButton form={form} saving={saving} disabled={draft === saved} />
-    </form>
+    </div>
   );
 }
 

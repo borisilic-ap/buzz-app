@@ -472,7 +472,9 @@ export type AgentViewProps<Config = unknown> = {
   settingsHost?: AgentSettingsHost;
   /** Optional presentation split for providers that declare splitSettings. */
   settingsSection?: "identity" | "runtime";
-  /** Host management rows, shown before provider diagnostics. */
+  /** Host management rows, shown before provider diagnostics. Render it
+   * outside the plugin's own `<form>`: its editors are forms, and a nested
+   * form's submit never reaches React. */
   settingsContent?: ReactNode;
 };
 /** What a type's part of the New agent dialog receives: the new agent's

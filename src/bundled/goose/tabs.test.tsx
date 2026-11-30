@@ -20,6 +20,7 @@ import type {
 import type { Agent } from "../../features/agents/service";
 import { fakeSpawn, gated } from "./goose-testing";
 import { type Config, DEFAULT_CONFIG, type GooseRuntime } from "./runtime";
+import { AgentMcpServers } from "../agents/AgentMcpServers";
 import { GooseSetup } from "./setup";
 import { GooseVoiceSettings } from "./voice-settings";
 import { createTabs } from "./tabs";
@@ -2324,4 +2325,45 @@ it("blocks an unsupported proposal effort and lets the owner clear it", async ()
   expect(save).toHaveBeenCalledWith(
     expect.objectContaining({ model: "", effort: "" }),
   );
+});
+
+it("keeps the MCP server editor out of the settings form", async () => {
+  const { SettingsTab } = createTabs({
+    setup: new GooseSetup(fakeSpawn({ providers: PROVIDERS })),
+    ...unused,
+  });
+  const agent = {
+    key: "c".repeat(64),
+    pubkey: "c".repeat(64),
+    name: "Gander",
+    type: "buzz.goose/goose",
+    owner: "a".repeat(64),
+    config: DEFAULT_CONFIG,
+  } as Agent<Config>;
+  const save = vi.fn(async (_config: Config) => undefined);
+  const { container } = render(
+    <SettingsTab
+      agent={agent}
+      save={save}
+      settingsSection="runtime"
+      settingsContent={
+        <div data-testid="host-rows">
+          <AgentMcpServers
+            agents={{ approveMcp: vi.fn(async () => {}) }}
+            agent={agent}
+            capability={{ transports: ["stdio"], label: "goose" }}
+            restartAgent={async () => {}}
+          />
+        </div>
+      }
+    />,
+  );
+  expect(screen.getByTestId("host-rows").closest("form")).toBeNull();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Add server" }));
+  await user.type(screen.getByLabelText("Server name"), "jambot");
+  await user.type(screen.getByLabelText("Command"), "/bin/jambot");
+  expect(container.querySelector("form form")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(save).not.toHaveBeenCalled();
 });

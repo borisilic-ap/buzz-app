@@ -4030,3 +4030,16 @@ it("blocks an unsupported proposal effort and lets the owner clear it", async ()
     expect.anything(),
   );
 });
+
+it("renders host rows outside the settings form", () => {
+  const Settings = tab(installed().type, 0);
+  render(
+    <Settings
+      agent={agent()}
+      save={vi.fn()}
+      settingsSection="runtime"
+      settingsContent={<p data-testid="host-rows" />}
+    />,
+  );
+  expect(screen.getByTestId("host-rows").closest("form")).toBeNull();
+});

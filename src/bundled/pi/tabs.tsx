@@ -955,103 +955,114 @@ export function createTabs({
       ...(levels ?? []).map((id) => ({ value: id, label: effortLabel(id) })),
     ];
     return (
-      <form
-        id={form}
-        className="grid gap-4 [container-type:inline-size]"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void submit();
-        }}
-      >
-        {error && (
-          <p
-            ref={saveErrorRef}
-            tabIndex={-1}
-            role="alert"
-            className="buzz-field-error"
-          >
-            {error}
-          </p>
-        )}
-        {settingsSection !== "runtime" && (
-          <>
-            <SettingsGroup>
-              {settingsHost?.typeControl?.(configChanged)}
-              <ProviderFields
-                rows
-                value={draft}
-                onChange={(choice) =>
+      <div className="grid gap-4 [container-type:inline-size]">
+        <form
+          id={form}
+          className="grid gap-4 [container-type:inline-size]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
+          {error && (
+            <p
+              ref={saveErrorRef}
+              tabIndex={-1}
+              role="alert"
+              className="buzz-field-error"
+            >
+              {error}
+            </p>
+          )}
+          {settingsSection !== "runtime" && (
+            <>
+              <SettingsGroup>
+                {settingsHost?.typeControl?.(configChanged)}
+                <ProviderFields
+                  rows
+                  value={draft}
+                  onChange={(choice) =>
+                    setDraft({
+                      ...draft,
+                      ...choice,
+                      effort: effortAfter(
+                        draft,
+                        choice,
+                        defaults,
+                        models.value,
+                      ),
+                    })
+                  }
+                  listing={listing}
+                  reload={reload}
+                />
+                <Select
+                  label="Thinking"
+                  variant="preference"
+                  value={draft.effort}
+                  {...(!draft.effort ? { valueLabel: resting } : {})}
+                  groups={[{ label: "", options: efforts }]}
+                  onValueChange={(effort) => setDraft({ ...draft, effort })}
+                />
+                <CompactionField
+                  value={draft.compactAt}
+                  disabled={saving}
+                  onChange={(value) => setDraft(withCompactAt(draft, value))}
+                />
+              </SettingsGroup>
+              <AgentInstructions
+                value={draft.instructions}
+                disabled={false}
+                onChange={(instructions) =>
+                  setDraft({ ...draft, instructions })
+                }
+              />
+            </>
+          )}
+          {settingsSection !== "identity" && (
+            <>
+              <ProviderSetup choice={draft} listing={listing} reload={reload} />
+              <Field
+                label="Workspace"
+                description="The folder Pi works in. Use ~/ for your home folder."
+              >
+                <Input
+                  value={draft.workspace}
+                  onValueChange={(workspace) =>
+                    setDraft({ ...draft, workspace })
+                  }
+                />
+              </Field>
+              <Select
+                label="Conversations"
+                variant="preference"
+                value={draft.scope}
+                groups={SCOPES}
+                onValueChange={(value) =>
                   setDraft({
                     ...draft,
-                    ...choice,
-                    effort: effortAfter(draft, choice, defaults, models.value),
+                    scope: sessionScope(value),
                   })
                 }
-                listing={listing}
-                reload={reload}
               />
-              <Select
-                label="Thinking"
-                variant="preference"
-                value={draft.effort}
-                {...(!draft.effort ? { valueLabel: resting } : {})}
-                groups={[{ label: "", options: efforts }]}
-                onValueChange={(effort) => setDraft({ ...draft, effort })}
-              />
-              <CompactionField
-                value={draft.compactAt}
-                disabled={saving}
-                onChange={(value) => setDraft(withCompactAt(draft, value))}
-              />
-            </SettingsGroup>
-            <AgentInstructions
-              value={draft.instructions}
-              disabled={false}
-              onChange={(instructions) => setDraft({ ...draft, instructions })}
-            />
-          </>
-        )}
-        {settingsSection !== "identity" && (
-          <>
-            <ProviderSetup choice={draft} listing={listing} reload={reload} />
-            <Field
-              label="Workspace"
-              description="The folder Pi works in. Use ~/ for your home folder."
-            >
-              <Input
-                value={draft.workspace}
-                onValueChange={(workspace) => setDraft({ ...draft, workspace })}
-              />
-            </Field>
-            <Select
-              label="Conversations"
-              variant="preference"
-              value={draft.scope}
-              groups={SCOPES}
-              onValueChange={(value) =>
-                setDraft({
-                  ...draft,
-                  scope: sessionScope(value),
-                })
-              }
-            />
-          </>
-        )}
-        {settingsHost?.proposedModelOrEffort &&
-          (draft.model || draft.effort) && (
-            <ClearModelOverrides
-              disabled={saving}
-              onClick={() => setDraft({ ...draft, model: "", effort: "" })}
-            />
+            </>
           )}
-        <AgentSaveButton
-          form={form}
-          saving={saving}
-          disabled={!changed || unusable(draft, listing.value)}
-          dirty={changed}
-        />
+          {settingsHost?.proposedModelOrEffort &&
+            (draft.model || draft.effort) && (
+              <ClearModelOverrides
+                disabled={saving}
+                onClick={() => setDraft({ ...draft, model: "", effort: "" })}
+              />
+            )}
+          <AgentSaveButton
+            form={form}
+            saving={saving}
+            disabled={!changed || unusable(draft, listing.value)}
+            dirty={changed}
+          />
+        </form>
         {settingsSection !== "identity" && settingsContent}
-      </form>
+      </div>
     );
   }
 
