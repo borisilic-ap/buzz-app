@@ -37,6 +37,9 @@ type TourProps = {
   pages: readonly TourPage[];
   /** Names the tour for assistive tech, such as "What's new in the sidebar". */
   label: string;
+  /** A looping video behind every page's illustration. It keeps playing
+   * across pages, and reduced motion holds its poster frame. */
+  backdrop?: { src: string; poster?: string };
 } & Pick<
   ComponentProps<typeof PopoverPopup>,
   "anchor" | "side" | "align" | "sideOffset" | "alignOffset"
@@ -55,6 +58,7 @@ export function Tour({
   declineLabel,
   pages,
   label,
+  backdrop,
   side = "right",
   align = "end",
   sideOffset = 12,
@@ -62,6 +66,11 @@ export function Tour({
   anchor,
 }: TourProps) {
   const [index, setIndex] = useState(0);
+  const [reducedMotion] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+  );
   const labelId = useId();
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
@@ -127,10 +136,32 @@ export function Tour({
           <span id={labelId} className="sr-only">
             {label}
           </span>
-          {/* A fresh scene per page restarts its loop, so the fade stays in
-              step with the motion instead of carrying over mid-loop. */}
-          <div key={page.id} className="buzz-tour-visual" aria-hidden="true">
-            {page.visual}
+          <div
+            className="buzz-tour-stage"
+            data-backdrop={backdrop ? "" : undefined}
+            aria-hidden="true"
+          >
+            {/* The backdrop sits outside the per-page key, so it plays on
+                through page changes instead of restarting. */}
+            {backdrop && (
+              <video
+                className="buzz-tour-backdrop"
+                src={backdrop.src}
+                poster={backdrop.poster}
+                autoPlay={!reducedMotion}
+                loop
+                muted
+                playsInline
+                disablePictureInPicture
+                preload="auto"
+                tabIndex={-1}
+              />
+            )}
+            {/* A fresh scene per page restarts its loop, so the fade stays in
+                step with the motion instead of carrying over mid-loop. */}
+            <div key={page.id} className="buzz-tour-visual">
+              {page.visual}
+            </div>
           </div>
           <span className="buzz-tour-close">
             <IconButton

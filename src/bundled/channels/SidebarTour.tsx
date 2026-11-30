@@ -162,6 +162,10 @@ export function SidebarTour({
       label="What’s new in the sidebar"
       pages={trims ? sidebarTourPages : untidyPages}
       anchor={anchor}
+      backdrop={{
+        src: "/tour-card-bg.mp4",
+        poster: "/tour-card-bg-poster.jpg",
+      }}
       side="right"
       align="center"
       {...(trims && { finishLabel: "Tidy it up", declineLabel: "Stay messy" })}

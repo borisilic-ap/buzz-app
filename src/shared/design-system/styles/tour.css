@@ -10,8 +10,28 @@
   .buzz-tour:active {
     cursor: grabbing;
   }
+  .buzz-tour-stage {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    overflow: hidden;
+    border-radius: var(--floating-inner-radius, var(--radius-container));
+  }
   .buzz-tour-visual {
     display: grid;
+  }
+  /* A backdrop video fills the illustration panel behind the drawing. */
+  .buzz-tour-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+    pointer-events: none;
+  }
+  .buzz-tour-stage[data-backdrop] .buzz-schematic-scene {
+    background: transparent;
   }
   .buzz-tour-close {
     position: absolute;
