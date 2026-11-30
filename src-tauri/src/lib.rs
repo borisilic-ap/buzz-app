@@ -74,6 +74,8 @@ mod legacy_cli_shortcut;
 mod legacy_communities;
 mod local_skills;
 mod loopback;
+#[allow(dead_code)] // Called by managed installs of packaged releases.
+mod managed_unpack;
 #[cfg(target_os = "macos")]
 mod media_context_menu;
 #[cfg(any(not(target_os = "macos"), test))]

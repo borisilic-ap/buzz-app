@@ -1,0 +1,140 @@
+//! Unpacks a downloaded `.tar.gz` release into a fresh folder, refusing any
+//! entry that could land outside it or that Windows can't hold. The caller
+//! streams the download through here and renames the folder into place.
+use std::collections::HashSet;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Component, Path, PathBuf};
+
+/// Total bytes a package may unpack to; Codex unpacks to about 630 MB.
+pub(crate) const MAX_UNPACKED: u64 = 2 << 30;
+/// Entries a package may hold; Codex has about 55.
+pub(crate) const MAX_ENTRIES: usize = 1_000;
+
+/// Unpacks gzip-compressed tar `source` into `dest`, which must not exist yet.
+pub(crate) fn unpack(source: impl Read, dest: &Path) -> Result<(), String> {
+    unpack_within(source, dest, MAX_UNPACKED, MAX_ENTRIES)
+}
+
+fn unpack_within(
+    source: impl Read,
+    dest: &Path,
+    max_bytes: u64,
+    max_entries: usize,
+) -> Result<(), String> {
+    fs::create_dir(dest).map_err(|error| format!("Couldn't create {}: {error}", dest.display()))?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(source));
+    let mut seen = HashSet::new();
+    let mut total = 0u64;
+    let entries = archive.entries().map_err(bad)?;
+    for (index, entry) in entries.enumerate() {
+        if index >= max_entries {
+            return Err("The package has too many files".into());
+        }
+        let mut entry = entry.map_err(bad)?;
+        let relative = checked_path(&entry.path().map_err(bad)?)?;
+        // Windows and macOS fold case, so two names differing by case collide.
+        if !seen.insert(relative.to_string_lossy().to_lowercase()) {
+            return Err(format!("The package repeats {}", relative.display()));
+        }
+        let target = dest.join(&relative);
+        match entry.header().entry_type() {
+            tar::EntryType::Directory => fs::create_dir_all(&target).map_err(io_error)?,
+            tar::EntryType::Regular | tar::EntryType::Continuous => {
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).map_err(io_error)?;
+                }
+                let mode = entry.header().mode().unwrap_or(0o644);
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&target)
+                    .map_err(io_error)?;
+                // Count what is written, not what the header claims.
+                let limit = max_bytes - total;
+                let copied =
+                    io::copy(&mut (&mut entry).take(limit + 1), &mut file).map_err(io_error)?;
+                if copied > limit {
+                    return Err("The package unpacks to more than Buzz allows".into());
+                }
+                total += copied;
+                file.flush().map_err(io_error)?;
+                executable(&file, mode)?;
+            }
+            _ => {
+                return Err(format!(
+                    "The package has a link or special file at {}",
+                    relative.display()
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A relative path of plain names that every OS can hold.
+fn checked_path(path: &Path) -> Result<PathBuf, String> {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(name) => {
+                let name = name
+                    .to_str()
+                    .ok_or("The package has a name that isn't UTF-8")?;
+                if !portable(name) {
+                    return Err(format!("The package has an unsafe name: {name}"));
+                }
+                out.push(name);
+            }
+            Component::CurDir => {}
+            _ => {
+                return Err(format!(
+                    "The package has an unsafe path: {}",
+                    path.display()
+                ))
+            }
+        }
+    }
+    if out.as_os_str().is_empty() {
+        return Err("The package has an empty path".into());
+    }
+    Ok(out)
+}
+
+fn portable(name: &str) -> bool {
+    const RESERVED: [&str; 4] = ["con", "prn", "aux", "nul"];
+    let stem = name.split('.').next().unwrap_or("").to_ascii_lowercase();
+    let numbered = (stem.starts_with("com") || stem.starts_with("lpt"))
+        && stem.len() == 4
+        && matches!(stem.as_bytes()[3], b'1'..=b'9');
+    !name.ends_with(['.', ' '])
+        && !name.contains(['\\', ':', '<', '>', '"', '|', '?', '*'])
+        && !name.chars().any(char::is_control)
+        && !RESERVED.contains(&stem.as_str())
+        && !numbered
+}
+
+#[cfg(unix)]
+fn executable(file: &fs::File, mode: u32) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if mode & 0o111 != 0 { 0o755 } else { 0o644 };
+    file.set_permissions(fs::Permissions::from_mode(mode))
+        .map_err(io_error)
+}
+
+#[cfg(not(unix))]
+fn executable(_: &fs::File, _: u32) -> Result<(), String> {
+    Ok(())
+}
+
+fn bad(error: io::Error) -> String {
+    format!("The package is damaged: {error}")
+}
+
+fn io_error(error: io::Error) -> String {
+    format!("Couldn't unpack the package: {error}")
+}
+
+#[cfg(test)]
+#[path = "managed_unpack_tests.rs"]
+mod tests;

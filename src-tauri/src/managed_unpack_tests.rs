@@ -1,0 +1,82 @@
+use super::*;
+
+enum Entry<'a> {
+    File(&'a str, &'a [u8], u32),
+    Link(&'a str),
+}
+
+/// Writes names straight into the header so unsafe ones survive `tar::Builder`.
+fn package(entries: &[Entry]) -> Vec<u8> {
+    let mut builder = tar::Builder::new(Vec::new());
+    for entry in entries {
+        let mut header = tar::Header::new_gnu();
+        let (name, data, kind, mode) = match entry {
+            Entry::File(name, data, mode) => (*name, *data, tar::EntryType::Regular, *mode),
+            Entry::Link(name) => (*name, &b""[..], tar::EntryType::Symlink, 0o777),
+        };
+        header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+        header.set_entry_type(kind);
+        header.set_mode(mode);
+        header.set_size(data.len() as u64);
+        header.set_cksum();
+        builder.append(&header, data).unwrap();
+    }
+    let tar = builder.into_inner().unwrap();
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gz.write_all(&tar).unwrap();
+    gz.finish().unwrap()
+}
+
+fn unpacked(entries: &[Entry]) -> (tempfile::TempDir, Result<(), String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let result = unpack_within(&package(entries)[..], &dir.path().join("out"), 64, 8);
+    (dir, result)
+}
+
+#[test]
+fn unpacks_the_package_layout() {
+    let (dir, result) = unpacked(&[
+        Entry::File("bin/codex", b"#!", 0o755),
+        Entry::File("codex-package.json", b"{}", 0o644),
+    ]);
+    result.unwrap();
+    let codex = dir.path().join("out/bin/codex");
+    assert_eq!(fs::read(&codex).unwrap(), b"#!");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(codex).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
+}
+
+#[test]
+fn refuses_entries_that_could_escape_or_collide() {
+    for entries in [
+        vec![Entry::File("../evil", b"x", 0o644)],
+        vec![Entry::File("/etc/evil", b"x", 0o644)],
+        vec![Entry::Link("bin/codex")],
+        vec![
+            Entry::File("bin/Codex", b"x", 0o644),
+            Entry::File("bin/codex", b"x", 0o644),
+        ],
+        vec![Entry::File("bin/NUL.txt", b"x", 0o644)],
+        vec![Entry::File("bin/codex.", b"x", 0o644)],
+        vec![Entry::File("C:evil", b"x", 0o644)],
+    ] {
+        let (dir, result) = unpacked(&entries);
+        assert!(result.is_err());
+        assert!(!dir.path().join("evil").exists());
+    }
+}
+
+#[test]
+fn stops_at_the_size_and_entry_caps() {
+    let (_dir, result) = unpacked(&[Entry::File("big", &[0; 65], 0o644)]);
+    assert!(result.is_err());
+    let names: Vec<String> = (0..9).map(|n| format!("f{n}")).collect();
+    let many: Vec<Entry> = names.iter().map(|n| Entry::File(n, b"", 0o644)).collect();
+    assert!(unpacked(&many).1.is_err());
+}
