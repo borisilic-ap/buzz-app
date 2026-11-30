@@ -15,6 +15,11 @@ export type HostFileStat = Readonly<{
   ctimeMs: number;
   fileId: string;
 }>;
+export type HostCopyOptions = Readonly<{
+  keepMtime?: boolean;
+  noClobber?: boolean;
+  ensureTrailingNewline?: boolean;
+}>;
 export type HostPlatform = Readonly<{ os: string; arch: string }>;
 
 /** Versions of a managed process. `install` streams `url` (an https origin
@@ -287,6 +292,34 @@ export interface Host {
     start: number,
     end: number,
   ) => Promise<Readonly<{ bytes: Uint8Array; size: number }>>;
+  /** Writes `bytes` to `path`, replacing it whole through a temp file beside
+   * it. Refuses a link at `path` or any folder above it, as every write does.
+   * `host.fileWrites`. */
+  writeFile?: (path: string, bytes: Uint8Array) => Promise<void>;
+  /** Copies `from` to `to`: `keepMtime` gives it `from`'s time,
+   * `ensureTrailingNewline` finishes an unfinished last line, and `noClobber`
+   * adds it only when nothing is at `to`, resolving `false` if something was.
+   * `host.fileWrites`. */
+  copyFile?: (
+    from: string,
+    to: string,
+    options?: HostCopyOptions,
+  ) => Promise<boolean>;
+  /** Removes a file; a missing one is fine. `host.fileWrites`. */
+  removeFile?: (path: string) => Promise<void>;
+  /** Deletes a whole private folder, or anything in one; a link goes, never
+   * what it names. `host.fileWrites`. */
+  deletePrivate?: (path: string) => Promise<void>;
+  /** Links `path` to `target` unless something is there: a symlink, or on
+   * Windows a junction, for folders only. `host.fileWrites`. */
+  link?: (target: string, path: string) => Promise<void>;
+  /** What the link at `path` names, or `null` when it is not a link.
+   * `host.files`. */
+  readLink?: (path: string) => Promise<string | null>;
+  /** The folder `name`, one the manifest lists in the process's
+   * `managed.envFolders`, names in the environment it would start with, when
+   * that is an absolute path. `host.files`. */
+  envFolder?: (processId: string, name: string) => Promise<string | null>;
   /** Buzz's private folder `name` beside its data, created only the user can
    * open; refuses one that is a link. `host.files`. */
   privateFolder?: (name: string) => Promise<string>;
@@ -792,6 +825,40 @@ export class HostService extends Service implements Host {
 
   privateFolder(name: string) {
     return this.files<string>("plugin_host_private_folder", { name });
+  }
+
+  writeFile(path: string, bytes: Uint8Array) {
+    return this.files<void>("plugin_host_write_file", {
+      path,
+      bytes: Array.from(bytes),
+    });
+  }
+
+  copyFile(from: string, to: string, options: HostCopyOptions = {}) {
+    return this.files<boolean>("plugin_host_copy_file", { from, to, options });
+  }
+
+  removeFile(path: string) {
+    return this.files<void>("plugin_host_remove_file", { path });
+  }
+
+  deletePrivate(path: string) {
+    return this.files<void>("plugin_host_delete_private", { path });
+  }
+
+  link(target: string, path: string) {
+    return this.files<void>("plugin_host_link", { target, path });
+  }
+
+  readLink(path: string) {
+    return this.files<string | null>("plugin_host_read_link", { path });
+  }
+
+  envFolder(processId: string, name: string) {
+    return this.files<string | null>("plugin_host_env_folder", {
+      processId,
+      name,
+    });
   }
 
   envPresent(

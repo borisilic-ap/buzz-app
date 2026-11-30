@@ -284,6 +284,26 @@ function hostDeclarations(
           },
         ]
       : []),
+    ...(manifest.host?.fileWrites
+      ? [
+          {
+            key: "fileWrites",
+            signature:
+              "File writes: write, copy, link and remove files · full user access",
+            title: "File writes:",
+            label: "Change your files",
+            hint: "Can write, copy, link and remove any file your account can, never through a link.",
+            icon: FolderOpenIcon,
+            details: (
+              <p className="m-0">
+                Writes, copies, links and removes files with your account’s full
+                access. It refuses a link at the file or at any folder above it,
+                and deletes folders only inside Buzz’s private ones.
+              </p>
+            ),
+          },
+        ]
+      : []),
   ];
 }
 

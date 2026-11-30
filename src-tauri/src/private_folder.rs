@@ -70,6 +70,18 @@ fn restrict(folder: &Path) -> Result<(), String> {
     }
 }
 
+/// Whether `folder` is one only the user can open.
+#[cfg(windows)]
+pub(crate) fn is_private(folder: &Path) -> Result<bool, String> {
+    windows::private(folder)
+}
+
+/// Makes `folder` private, wherever it is.
+#[cfg(all(test, windows))]
+pub(crate) fn make_at(folder: &Path) -> Result<(), String> {
+    restrict(folder)
+}
+
 #[cfg(windows)]
 mod windows {
     use std::os::windows::ffi::OsStrExt;

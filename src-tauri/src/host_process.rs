@@ -1070,6 +1070,37 @@ fn env_present(command: &Command, name: &str) -> bool {
     inherited(command, name).is_some_and(|value| !value.is_empty())
 }
 
+/// The folder `name`, one the manifest lists in the process's
+/// `managed.envFolders`, names in the environment it would start with, when
+/// that is an absolute path.
+#[tauri::command]
+pub(crate) async fn plugin_host_env_folder<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    manager: tauri::State<'_, PluginManager>,
+    id: String,
+    revision: String,
+    process_id: String,
+    name: String,
+    env_agent: Option<String>,
+) -> Result<Option<String>, String> {
+    let lookup = revision.clone();
+    let declared = with_manager(manager, move |manager| {
+        declared_process(&manager, &id, &lookup, &process_id)
+    })
+    .await?;
+    if !declared
+        .managed
+        .as_ref()
+        .is_some_and(|managed| managed.env_folders.contains(&name))
+    {
+        return Err("The variable is not declared".into());
+    }
+    let command = spawn_environment(&app, &declared, &revision, env_agent.as_deref()).await?;
+    Ok(inherited(&command, &name)
+        .and_then(|value| value.into_string().ok())
+        .filter(|value| std::path::Path::new(value).is_absolute()))
+}
+
 /// A declared process's NO_PROXY and no_proxy, empty where unset, and whether
 /// it would start with a proxy, whose value (it may hold a password) is never
 /// returned.

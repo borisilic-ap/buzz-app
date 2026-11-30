@@ -38,6 +38,24 @@ it("discloses native file access in the shared installed/import review", async (
   );
 });
 
+it("discloses file writes as their own permission", async () => {
+  render(
+    <PluginAccessReview
+      manifest={{ ...manifest(true), host: { files: true, fileWrites: true } }}
+      previousManifest={manifest(true)}
+    />,
+  );
+  const added = screen.getByRole("region", { name: "Added declarations" });
+  fireEvent.click(
+    within(added).getByRole("button", { name: /Change your files/ }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByText(/deletes folders only inside Buzz’s private ones/),
+    ).toBeVisible(),
+  );
+});
+
 it.each([
   [false, true, "Added"],
   [true, false, "Removed"],
