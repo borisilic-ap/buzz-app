@@ -7,6 +7,32 @@ import { nativeIdentityEnabled } from "../identity/service";
 import type { SoloRegionBinding } from "../channel-navigation/solo-navigation-contract";
 import { repositoryFolders } from "../communities/repositories";
 
+/** Versions of a managed process. `install` streams `url` (an https origin
+ * the manifest declares) into its version folder, checking `sha256`; `use`
+ * makes a version current under `lock` and prunes all but it, the previous,
+ * newer ones, `keep` and pinned artifacts; a held `lock` ends with the page
+ * or the plugin. */
+export type HostManaged = Readonly<{
+  install(
+    processId: string,
+    release: Readonly<{
+      version: string;
+      url: string;
+      sha256: string;
+      archive?: "tar.gz";
+    }>,
+  ): Promise<"installed" | "already-installed">;
+  current(processId: string): Promise<string | null>;
+  use(
+    processId: string,
+    version: string,
+    options: Readonly<{ keep: readonly string[]; lock: string }>,
+  ): Promise<
+    Readonly<{ previous: string | null; pruned: string[]; skipped: string[] }>
+  >;
+  lock(processId: string, lock: string): Promise<() => Promise<void>>;
+}>;
+
 export type HostRequest = Readonly<{
   url: string;
   method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -239,6 +265,9 @@ export interface Host {
    * links, created if missing, for a plugin whose manifest declares
    * `host.files`. With `create: false`, a missing path or one that is not a
    * directory rejects instead. Desktop only. */
+  /** Buzz's own copies of a manifest `managed` process: one folder per
+   * version under the OS data folder. Desktop only. */
+  managed?: HostManaged;
   resolveDirectory?: (
     path: string,
     options?: Readonly<{ create?: boolean }>,
@@ -673,6 +702,45 @@ export class HostService extends Service implements Host {
       cwd: cwd ?? null,
     }).catch(rethrow);
     return new Uint8Array(data);
+  }
+
+  get managed(): HostManaged {
+    const call = <T>(command: string, args: Record<string, unknown>) => {
+      const owner = this.ctx.pluginOwner;
+      if (!owner || !isTauri())
+        return Promise.reject(
+          new Error("Managed copies require an installed desktop plugin"),
+        );
+      return invoke<T>(command, {
+        id: owner.id,
+        revision: owner.revision,
+        ...args,
+      }).catch(rethrow);
+    };
+    return Object.freeze({
+      install: (processId, install) =>
+        call("plugin_host_managed_install", { processId, install }),
+      current: (processId) =>
+        call("plugin_host_managed_current", { processId }),
+      use: (processId, version, options) =>
+        call("plugin_host_managed_use", { processId, version, options }),
+      lock: async (processId, lock) => {
+        const handle = await call<number>("plugin_host_managed_lock", {
+          processId,
+          lock,
+        });
+        const unlock = () =>
+          invoke<void>("plugin_host_managed_unlock", {
+            id: this.ctx.pluginOwner?.id,
+            handle,
+          }).catch(() => undefined);
+        const release = this.ctx.effect(() => () => void unlock(), "lock");
+        return async () => {
+          release();
+          await unlock();
+        };
+      },
+    });
   }
 
   async resolveDirectory(

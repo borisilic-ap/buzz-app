@@ -3,9 +3,22 @@
 //! declares one as `"managed": { "dir": …, "entry": … }`; the caller names the
 //! version to run.
 
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::io::Write as _;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use buzzodz_plugins::ManagedCopy;
+use buzzodz_plugins::{HostProcess, ManagedCopy};
+use futures_util::StreamExt as _;
+use sha2::{Digest as _, Sha256};
+
+use crate::{with_manager, PluginManager};
+
+/// The most a download may send, as it streams: well above any release.
+const MAX_DOWNLOAD_BYTES: u64 = 1 << 30;
+/// A download that sends nothing for this long is given up.
+const STALL: Duration = Duration::from_secs(60);
 
 /// Returned when the version has no program, so a caller can read `current`
 /// again and retry: another build may have pruned the version it read.
@@ -105,6 +118,495 @@ fn is_link(metadata: &std::fs::Metadata) -> bool {
         }
     }
     metadata.file_type().is_symlink()
+}
+
+/// Where a version's program goes, before anything is there to check.
+fn target(root: &Path, managed: &ManagedCopy, program: &str, version: &str) -> PathBuf {
+    let mut path = root.join(version);
+    path.extend(managed.entry.as_deref().unwrap_or(program).split('/'));
+    if cfg!(windows) && path.extension().is_none() {
+        path.set_extension("exe");
+    }
+    path
+}
+
+/// The plugin's managed process `process_id`, with its folder, origins and pins.
+async fn declared(
+    manager: &tauri::State<'_, PluginManager>,
+    id: &str,
+    revision: &str,
+    process_id: &str,
+) -> Result<Declared, String> {
+    let (id, revision, process_id) = (id.to_owned(), revision.to_owned(), process_id.to_owned());
+    let (process, grants) = with_manager(manager.clone(), move |manager| {
+        let grants = manager.host_grants(&id, &revision)?;
+        let process = grants
+            .processes
+            .iter()
+            .find(|process| process.id == process_id)
+            .cloned()
+            .ok_or("Process is not declared")?;
+        Ok((process, grants))
+    })
+    .await?;
+    let managed = process.managed.clone().ok_or("Process is not managed")?;
+    let root = root(&managed.dir)?;
+    let pins = pinned(&root, grants.processes.iter());
+    Ok(Declared {
+        process,
+        managed,
+        root,
+        origins: grants.network_origins,
+        pins,
+    })
+}
+
+struct Declared {
+    process: HostProcess,
+    managed: ManagedCopy,
+    root: PathBuf,
+    origins: Vec<String>,
+    /// Versions the plugin's own pinned artifacts live in.
+    pins: Vec<String>,
+}
+
+/// Versions under `root` that a declared pinned file is in, so pruning keeps
+/// them even when a plugin forgets to. Paths are expanded like a spawn's and
+/// compared without touching the disk, so a pin whose file is gone still counts.
+fn pinned<'a>(root: &Path, processes: impl Iterator<Item = &'a HostProcess>) -> Vec<String> {
+    let root = normalize(root);
+    processes
+        .filter_map(|process| process.artifact.as_ref())
+        .filter_map(|artifact| crate::host_process::expand_home(&artifact.path).ok())
+        .filter_map(|path| {
+            let path = normalize(&path);
+            let rest = strip(&path, &root)?;
+            let version = rest.components().next()?.as_os_str().to_str()?.to_owned();
+            valid_version(&version).then_some(version)
+        })
+        .collect()
+}
+
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// `path` under `root`; ignoring case where the file system usually does.
+fn strip<'a>(path: &'a Path, root: &Path) -> Option<&'a Path> {
+    if cfg!(any(target_os = "macos", windows)) {
+        let (lower, prefix) = (
+            path.to_string_lossy().to_lowercase(),
+            root.to_string_lossy().to_lowercase(),
+        );
+        lower.starts_with(&prefix).then_some(())?;
+        let mut rest = path.components();
+        for _ in root.components() {
+            rest.next()?;
+        }
+        Some(rest.as_path())
+    } else {
+        path.strip_prefix(root).ok()
+    }
+}
+
+fn valid_checksum(sha256: &str) -> bool {
+    sha256.len() == 64
+        && sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn sha256_of(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut file, &mut hash).ok()?;
+    Some(format!("{:x}", hash.finalize()))
+}
+
+#[cfg(unix)]
+fn executable(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+}
+#[cfg(not(unix))]
+fn executable(_: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Install {
+    version: String,
+    url: String,
+    sha256: String,
+    #[serde(default)]
+    archive: Option<String>,
+}
+
+/// Downloads a release of a managed process into its version folder, checking
+/// its sha256 as it streams, unless that version is already there with the
+/// same bytes. Partial downloads have their own names, so builds installing at
+/// once never write over each other, and a finished one moves into place
+/// whole.
+#[tauri::command]
+pub(crate) async fn plugin_host_managed_install(
+    manager: tauri::State<'_, PluginManager>,
+    id: String,
+    revision: String,
+    process_id: String,
+    install: Install,
+) -> Result<&'static str, String> {
+    let Declared {
+        process,
+        managed,
+        root,
+        origins,
+        ..
+    } = declared(&manager, &id, &revision, &process_id).await?;
+    if !valid_version(&install.version) || !valid_checksum(&install.sha256) {
+        return Err("Invalid release".into());
+    }
+    if install.archive.is_some() {
+        return Err("Unsupported archive".into());
+    }
+    let url = reqwest::Url::parse(&install.url).map_err(|_| "Invalid release URL")?;
+    if url.scheme() != "https" || !origins.contains(&url.origin().ascii_serialization()) {
+        return Err("Host request origin is not declared".into());
+    }
+    let binary = target(&root, &managed, &process.program, &install.version);
+    let reuse = binary.clone();
+    let sha256 = install.sha256.clone();
+    let (root_for_check, managed_for_check, program, version) = (
+        root.clone(),
+        managed.clone(),
+        process.program.clone(),
+        install.version.clone(),
+    );
+    let reused = tauri::async_runtime::spawn_blocking(move || {
+        program_matches(
+            &root_for_check,
+            &managed_for_check,
+            &program,
+            &version,
+            &reuse,
+            &sha256,
+        )
+    })
+    .await
+    .map_err(|_| "Install failed")?;
+    if reused {
+        return Ok("already-installed");
+    }
+    let folder = binary.parent().ok_or("Invalid release")?.to_path_buf();
+    std::fs::create_dir_all(&folder).map_err(|_| "Could not make the install folder")?;
+    // The folders it made must still be real ones before anything goes in.
+    let mut walk = root.clone();
+    check(&walk, true)?;
+    for part in folder
+        .strip_prefix(&root)
+        .map_err(|_| "Invalid release")?
+        .components()
+    {
+        walk.push(part);
+        check(&walk, true)?;
+    }
+    let part = folder.join(format!(".part-{}", uuid::Uuid::new_v4().simple()));
+    let downloaded = download(url, &part).await;
+    let result = match downloaded {
+        Ok(hash) if hash == install.sha256 => executable(&part)
+            .and_then(|()| std::fs::rename(&part, &binary))
+            .map_err(|_| "Could not install the download".to_owned()),
+        Ok(_) => Err("The download did not match its checksum".into()),
+        Err(error) => Err(error),
+    };
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    result.map(|()| "installed")
+}
+
+/// Whether the version's program is already installed with these bytes; if
+/// so, it is made executable again.
+fn program_matches(
+    root: &Path,
+    managed: &ManagedCopy,
+    program_name: &str,
+    version: &str,
+    binary: &Path,
+    sha256: &str,
+) -> bool {
+    program(root, managed, program_name, version).is_ok()
+        && sha256_of(binary).as_deref() == Some(sha256)
+        && executable(binary).is_ok()
+}
+
+/// Streams `url` into `part`, returning its sha256.
+async fn download(url: reqwest::Url, part: &Path) -> Result<String, String> {
+    let response = crate::host_request::client(false)?
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| "The download failed")?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "The download failed: HTTP {}",
+            response.status().as_u16()
+        ));
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(part)
+        .map_err(|_| "Could not save the download")?;
+    let mut hash = Sha256::new();
+    let mut total = 0u64;
+    let mut stream = response.bytes_stream();
+    loop {
+        let chunk = match tokio::time::timeout(STALL, stream.next()).await {
+            Err(_) => return Err("The download stalled".into()),
+            Ok(None) => break,
+            Ok(Some(chunk)) => chunk.map_err(|_| "The download failed")?,
+        };
+        total += chunk.len() as u64;
+        if total > MAX_DOWNLOAD_BYTES {
+            return Err("The download is too large".into());
+        }
+        hash.update(&chunk);
+        file.write_all(&chunk)
+            .map_err(|_| "Could not save the download")?;
+    }
+    file.sync_all().map_err(|_| "Could not save the download")?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+/// The version `current` names, if it names a valid one.
+#[tauri::command]
+pub(crate) async fn plugin_host_managed_current(
+    manager: tauri::State<'_, PluginManager>,
+    id: String,
+    revision: String,
+    process_id: String,
+) -> Result<Option<String>, String> {
+    let Declared { root, .. } = declared(&manager, &id, &revision, &process_id).await?;
+    Ok(read_current(&root))
+}
+
+fn read_current(root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(root.join("current")).ok()?;
+    let version = text.trim();
+    valid_version(version).then(|| version.to_owned())
+}
+
+/// Whether release `a` is newer than release `b`.
+fn newer(a: &str, b: &str) -> bool {
+    let parts = |version: &str| -> Vec<u64> {
+        version
+            .split('.')
+            .map(|part| part.parse().unwrap_or(0))
+            .collect()
+    };
+    parts(a) > parts(b)
+}
+
+/// The lock file a caller names: `.lock` inside the folder, or a file beside
+/// it whose name starts with the folder's, as the install scripts used.
+fn lock_path(root: &Path, dir: &str, name: &str) -> Result<PathBuf, String> {
+    if name == ".lock" {
+        return Ok(root.join(name));
+    }
+    let valid = name
+        .strip_prefix(dir)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .and_then(|rest| rest.strip_suffix(".lock"))
+        .is_some_and(|middle| {
+            !middle.is_empty()
+                && middle
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        });
+    if !valid {
+        return Err("Invalid lock".into());
+    }
+    Ok(root.parent().ok_or("Invalid lock")?.join(name))
+}
+
+/// Holds an exclusive lock on `path`, shared by every Buzz build: `flock` on
+/// macOS and Linux, as the install scripts' `flock(1)` and Perl used, and
+/// `LockFileEx` on Windows. The OS drops it if Buzz ends.
+fn hold(path: &Path) -> Result<std::fs::File, String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|_| "Could not make the lock")?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|_| "Could not open the lock")?;
+    file.lock().map_err(|_| "Could not take the lock")?;
+    Ok(file)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Use {
+    #[serde(default)]
+    keep: Vec<String>,
+    lock: String,
+}
+
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub(crate) struct Switched {
+    previous: Option<String>,
+    pruned: Vec<String>,
+    skipped: Vec<String>,
+}
+
+/// Makes an installed version the one `current` names, under the caller's
+/// lock, then removes versions nobody needs: the new one, the one before it,
+/// any newer one another build may be testing, `keep` and pinned versions
+/// stay. A version still running on Windows can't be removed; it is skipped
+/// and tried again next time.
+#[tauri::command]
+pub(crate) async fn plugin_host_managed_use(
+    manager: tauri::State<'_, PluginManager>,
+    id: String,
+    revision: String,
+    process_id: String,
+    version: String,
+    options: Use,
+) -> Result<Switched, String> {
+    let Declared {
+        process,
+        managed,
+        root,
+        pins,
+        ..
+    } = declared(&manager, &id, &revision, &process_id).await?;
+    let lock = lock_path(&root, &managed.dir, &options.lock)?;
+    let mut keep = options.keep;
+    keep.extend(pins);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _held = hold(&lock)?;
+        switch(&root, &managed, &process.program, &version, &keep)
+    })
+    .await
+    .map_err(|_| "Switch failed")?
+}
+
+fn switch(
+    root: &Path,
+    managed: &ManagedCopy,
+    program_name: &str,
+    version: &str,
+    keep: &[String],
+) -> Result<Switched, String> {
+    // Checked under the lock: another build may have pruned it meanwhile.
+    program(root, managed, program_name, version)?;
+    let previous = read_current(root);
+    let next = root.join(format!("current.{}", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&next, version)
+        .and_then(|()| std::fs::rename(&next, root.join("current")))
+        .map_err(|_| {
+            let _ = std::fs::remove_file(&next);
+            "Could not switch versions"
+        })?;
+    let (mut pruned, mut skipped) = (Vec::new(), Vec::new());
+    for entry in std::fs::read_dir(root).map_err(|_| "Could not read the install folder")? {
+        let Ok(entry) = entry else { continue };
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let real_folder = entry
+            .file_type()
+            .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink());
+        if !real_folder
+            || !valid_version(&name)
+            || name == version
+            || previous.as_deref() == Some(name.as_str())
+            || newer(&name, version)
+            || keep.contains(&name)
+        {
+            continue;
+        }
+        match std::fs::remove_dir_all(entry.path()) {
+            Ok(()) => pruned.push(name),
+            Err(_) => skipped.push(name),
+        }
+    }
+    pruned.sort();
+    skipped.sort();
+    Ok(Switched {
+        previous,
+        pruned,
+        skipped,
+    })
+}
+
+/// Locks a plugin holds across calls, such as while a sign-in runs. They
+/// belong to the page that took them, and go when it reloads.
+/// The next handle, and each held lock by handle with its plugin.
+type Held = (u64, HashMap<u64, (String, std::fs::File)>);
+
+#[derive(Clone, Default)]
+pub(crate) struct ManagedLocks {
+    inner: Arc<Mutex<Held>>,
+}
+impl ManagedLocks {
+    fn held(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    pub(crate) fn page_load(&self) {
+        self.held().1.clear();
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn plugin_host_managed_lock(
+    manager: tauri::State<'_, PluginManager>,
+    locks: tauri::State<'_, ManagedLocks>,
+    id: String,
+    revision: String,
+    process_id: String,
+    lock: String,
+) -> Result<u64, String> {
+    let Declared { managed, root, .. } = declared(&manager, &id, &revision, &process_id).await?;
+    let path = lock_path(&root, &managed.dir, &lock)?;
+    let file = tauri::async_runtime::spawn_blocking(move || hold(&path))
+        .await
+        .map_err(|_| "Could not take the lock")??;
+    let mut held = locks.held();
+    held.0 += 1;
+    let handle = held.0;
+    held.1.insert(handle, (id, file));
+    Ok(handle)
+}
+
+#[tauri::command]
+pub(crate) fn plugin_host_managed_unlock(
+    locks: tauri::State<'_, ManagedLocks>,
+    id: String,
+    handle: u64,
+) -> Result<(), String> {
+    let mut held = locks.held();
+    match held.1.get(&handle) {
+        Some((owner, _)) if *owner == id => {
+            held.1.remove(&handle);
+            Ok(())
+        }
+        _ => Err("No such lock".into()),
+    }
 }
 
 #[cfg(test)]
@@ -209,5 +711,132 @@ mod tests {
             ),
             Err("The managed copy is a link".into())
         );
+    }
+
+    #[test]
+    fn switching_keeps_what_others_need() {
+        let root = tempfile::tempdir().unwrap();
+        for version in ["1.0.0", "1.0.9", "1.1.0", "2.0.0", "2.1.305", "3.0.0"] {
+            file(&root.path().join(version).join(name("agent")));
+        }
+        std::fs::write(root.path().join("current"), "1.0.9").unwrap();
+        let switched = switch(
+            root.path(),
+            &managed(None),
+            "agent",
+            "2.0.0",
+            &["2.1.305".into()],
+        )
+        .unwrap();
+        assert_eq!(
+            switched,
+            Switched {
+                previous: Some("1.0.9".into()),
+                // 1.1.0 is older than 2.0.0 and not the one before it.
+                pruned: vec!["1.0.0".into(), "1.1.0".into()],
+                skipped: vec![],
+            }
+        );
+        assert_eq!(read_current(root.path()).as_deref(), Some("2.0.0"));
+        assert!(root.path().join("3.0.0").exists() && root.path().join("2.1.305").exists());
+        assert_eq!(
+            switch(root.path(), &managed(None), "agent", "9.9.9", &[]),
+            Err(NOT_INSTALLED.into())
+        );
+    }
+
+    #[test]
+    fn pins_are_versions_under_the_root() {
+        let root = Path::new(if cfg!(windows) {
+            "C:\\data\\agent"
+        } else {
+            "/data/agent"
+        });
+        let process = |path: &str| -> HostProcess {
+            serde_json::from_value(serde_json::json!({
+                "id": "pinned", "program": "agent",
+                "artifact": { "path": path, "sha256": "a".repeat(64) }
+            }))
+            .unwrap()
+        };
+        let inside = root.join("2.1.305").join("agent");
+        let processes = [
+            process(inside.to_str().unwrap()),
+            process(
+                root.join("x")
+                    .join("..")
+                    .join("1.2")
+                    .join("agent")
+                    .to_str()
+                    .unwrap(),
+            ),
+            process(root.join("not-a-version").join("agent").to_str().unwrap()),
+            process(
+                root.parent()
+                    .unwrap()
+                    .join("other")
+                    .join("3")
+                    .join("agent")
+                    .to_str()
+                    .unwrap(),
+            ),
+        ];
+        assert_eq!(pinned(root, processes.iter()), vec!["2.1.305", "1.2"]);
+    }
+
+    #[test]
+    fn locks_are_the_scripts_files() {
+        let root = Path::new("/data/codex");
+        assert_eq!(lock_path(root, "codex", ".lock"), Ok(root.join(".lock")));
+        assert_eq!(
+            lock_path(root, "codex", "codex-home.lock"),
+            Ok(Path::new("/data/codex-home.lock").to_path_buf())
+        );
+        for name in [
+            "home.lock",
+            "codex.lock",
+            "codex-../x.lock",
+            "other-home.lock",
+            "codex-home",
+        ] {
+            assert!(lock_path(root, "codex", name).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_held_lock_excludes_another_holder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".lock");
+        let held = hold(&path).unwrap();
+        let other = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        assert!(matches!(
+            other.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        drop(held);
+        assert!(other.try_lock().is_ok());
+    }
+
+    /// The install scripts locked with Perl's `flock` on macOS; a build still
+    /// running them must exclude this one.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_held_lock_excludes_the_scripts_perl_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".lock");
+        let _held = hold(&path).unwrap();
+        let status = std::process::Command::new("/usr/bin/perl")
+            .args([
+                "-MFcntl=:flock",
+                "-e",
+                "open(my $l, '>>', $ARGV[0]) or die; exit(flock($l, LOCK_EX | LOCK_NB) ? 0 : 3)",
+            ])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(3));
     }
 }
