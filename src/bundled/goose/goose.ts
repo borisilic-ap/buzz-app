@@ -175,15 +175,30 @@ export const GOOSE: AcpHooks = {
   }),
   inheritedServers: async (goose, untimed) => [
     ...GOOSE_RESERVED,
-    ...(await configExtensions(goose, untimed)).map((e) => e.configKey),
+    // Only those `session/new` loads: one `enabled: false` leaves its name
+    // to the agent's servers.
+    ...(await configExtensions(goose, untimed))
+      .filter((e) => e.enabled)
+      .map((e) => e.configKey),
   ],
   disableInherited: async (goose, sessionId, names, untimed) => {
     for (const extensionKey of names)
-      await goose.request(
-        "_goose/unstable/session/extensions/remove",
-        { sessionId, extensionKey },
-        untimed ? undefined : REQUEST_TIMEOUT_MS,
-      );
+      await goose
+        .request(
+          "_goose/unstable/session/extensions/remove",
+          { sessionId, extensionKey },
+          untimed ? undefined : REQUEST_TIMEOUT_MS,
+        )
+        .catch((error: unknown) => {
+          // Exactly goose's refusal for one the session never loaded, as a
+          // reserved name absent from goose's config is: already off.
+          if (
+            codeOf(error) !== -32602 ||
+            (error as { data?: unknown }).data !==
+              `Extension '${extensionKey}' not found`
+          )
+            throw error;
+        });
   },
   // Appended under goose's own prompt, which carries each extension's
   // instructions. `set` replaces that prompt and renders the text as a

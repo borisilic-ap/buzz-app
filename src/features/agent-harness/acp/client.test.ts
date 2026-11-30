@@ -70,6 +70,11 @@ function fakeHarness(
     holdClose?: boolean;
     /** Every `session/close` is answered with this error. */
     closeError?: { code: number; message: string };
+    /** Answers any other request it returns a reply for. */
+    answer?: (
+      method: string,
+      params: Record<string, unknown>,
+    ) => { result: unknown } | { error: unknown } | undefined;
   }> = {},
 ) {
   const started: {
@@ -143,7 +148,9 @@ function fakeHarness(
           received.push(message);
           const { id, method, params = {} } = message;
           if (!method || options.silent?.includes(method)) continue;
-          if (method === "initialize")
+          const answer = options.answer?.(method, params);
+          if (answer) send({ id, ...answer });
+          else if (method === "initialize")
             reply(id, {
               protocolVersion: 1,
               agentCapabilities: options.capabilities ?? {
@@ -1138,6 +1145,93 @@ describe("resuming a saved session", () => {
     expect(listing.running).toBe(false);
     expect(removing.running).toBe(false);
     await untimed;
+  });
+
+  describe("goose's inherited extensions", () => {
+    const GOOSE_MCP: AcpHooks = {
+      ...HOOKS,
+      inheritedServers: async (...args) =>
+        (await GOOSE.inheritedServers?.(...args)) ?? [],
+      disableInherited: async (...args) => GOOSE.disableInherited?.(...args),
+    };
+    const goose = (removeError?: (key: string) => unknown) =>
+      fakeHarness({
+        answer: (method, params) =>
+          method === "_goose/unstable/config/extensions/list"
+            ? {
+                result: {
+                  extensions: [
+                    { configKey: "kept", enabled: true },
+                    { configKey: "off", enabled: false },
+                  ],
+                },
+              }
+            : method === "_goose/unstable/session/extensions/remove"
+              ? removeError
+                ? { error: removeError(String(params.extensionKey)) }
+                : { result: {} }
+              : undefined,
+      });
+
+    it("leaves a config extension goose doesn't load to the agent's server of its name, and never removes it", async () => {
+      const harness = goose();
+      const acp = await start(harness, {}, GOOSE_MCP);
+      await acp.open({
+        cwd: "/work",
+        systemPrompt: "",
+        mcp: {
+          servers: [
+            { name: "off", command: "mine" },
+            { name: "kept", command: "mine" },
+          ],
+          disabledInherited: ["off"],
+        },
+      });
+      const [opened] = harness.sent("session/new");
+      expect(opened?.params?.mcpServers).toEqual([
+        expect.objectContaining({ name: "off" }),
+      ]);
+      expect(harness.sent("_goose/unstable/session/extensions/remove")).toEqual(
+        [],
+      );
+    });
+
+    it("opens past goose's refusal to remove a reserved extension the session never loaded", async () => {
+      const harness = goose((key) => ({
+        code: -32602,
+        message: "Invalid params",
+        data: `Extension '${key}' not found`,
+      }));
+      const acp = await start(harness, {}, GOOSE_MCP);
+      const session = await acp.open({
+        cwd: "/work",
+        systemPrompt: "",
+        mcp: { servers: [], disabledInherited: ["developer"] },
+      });
+      expect(session.open).toBe(true);
+      expect(
+        harness.sent("_goose/unstable/session/extensions/remove"),
+      ).toHaveLength(1);
+    });
+
+    it("fails the open on any other refusal to remove one", async () => {
+      const acp = await start(
+        goose((key) => ({
+          code: -32602,
+          message: "Invalid params",
+          data: `Extension '${key}' is busy`,
+        })),
+        {},
+        GOOSE_MCP,
+      );
+      await expect(
+        acp.open({
+          cwd: "/work",
+          systemPrompt: "",
+          mcp: { servers: [], disabledInherited: ["developer"] },
+        }),
+      ).rejects.toThrow();
+    });
   });
 
   it("waits for the harness to acknowledge a close before loading it again", async () => {
