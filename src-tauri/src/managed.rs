@@ -481,7 +481,8 @@ fn hold(path: &Path) -> Result<std::fs::File, String> {
     }
     let file = std::fs::OpenOptions::new()
         .create(true)
-        .append(true)
+        .truncate(false)
+        .write(true)
         .open(path)
         .map_err(|_| "Could not open the lock")?;
     file.lock().map_err(|_| "Could not take the lock")?;
@@ -912,10 +913,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".lock");
         let held = hold(&path).unwrap();
-        let other = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .unwrap();
+        let other = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         assert!(matches!(
             other.try_lock(),
             Err(std::fs::TryLockError::WouldBlock)
