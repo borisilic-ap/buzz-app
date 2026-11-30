@@ -10,7 +10,12 @@ import {
   loadGitHubDetails,
   type GitHubDetails,
 } from "./data";
-import { GhUnavailable, GitHubError, type GitHubCli } from "./gh";
+import {
+  GhUnavailable,
+  GitHubError,
+  type GitHubCli,
+  type GitHubDiff,
+} from "./gh";
 import {
   PANEL_PULL_FIELDS,
   PANEL_REPOSITORY_FIELDS,
@@ -48,6 +53,9 @@ export const BODY_CHARS = 1_000;
  * gather: a few dozen in one can outlast GitHub's own deadline, which then
  * answers with a gateway error rather than with any of them. */
 export const PULLS_PER_READ = 10;
+/** Pull request diffs kept for showing again, up to 1 MB each
+ * (MAX_DIFF_CHARS); the most recently asked for are kept. */
+export const KEPT_DIFFS = 4;
 
 /** What a reader wants of a pull request. Every level has its state:
  * - `state`: its title, draft, merged or closed, checks and conflicts, as
@@ -245,6 +253,13 @@ export type PullStates = Readonly<{
       interactive?: boolean;
     },
   ): Promise<PullRead>;
+  /** The diff of the pull request `url` names, between `pull`'s base and
+   * head, read once for everyone who asks while it is kept: until its head,
+   * base or size as last read changes, nobody has watched or asked for it in
+   * a while, or other diffs were asked for since. Readers asking while it is
+   * read share the read; one that failed is read again. Throws where diffs
+   * cannot be read. */
+  diff(url: string, pull: Parameters<GitHubDiff>[0]): Promise<string>;
 }>;
 
 type Rollup = "SUCCESS" | "FAILURE" | "ERROR" | "PENDING" | "EXPECTED";
@@ -800,7 +815,10 @@ const allText: WantsText = () => true;
  * A read asked for joins the next one, shown or not, unless what is held is
  * recent enough. What a level adds is held while someone asks for it; a pull
  * request nobody watches or asks for is forgotten after a while. */
-export function createPullStates(gh: GitHubCli | undefined): PullStates {
+export function createPullStates(
+  gh: GitHubCli | undefined,
+  readDiff?: GitHubDiff | undefined,
+): PullStates {
   const listeners = new Map<string, Set<Listener>>();
   const states = new Map<string, PullState | "failed">();
   /** Why each that could not be read last time could not. */
@@ -815,6 +833,9 @@ export function createPullStates(gh: GitHubCli | undefined): PullStates {
   /** Not polled again before then: after GitHub answered for none, or while
    * a public read is not yet earned. */
   const notBefore = new Map<string, number>();
+  /** The diffs kept, by pull request, the longest unasked first; each with
+   * what it was read for. */
+  const diffs = new Map<string, { key: string; diff: Promise<string> }>();
   /** Those to read at once, for a level they do not hold yet. */
   const needed = new Set<string>();
   /** The reads readers wait for, by pull request. */
@@ -918,6 +939,7 @@ export function createPullStates(gh: GitHubCli | undefined): PullStates {
         polledAt.delete(url);
         notBefore.delete(url);
         needed.delete(url);
+        diffs.delete(url);
       }
   };
   /** The next poll, when a watched pull request is next due. Public reads
@@ -1287,6 +1309,34 @@ export function createPullStates(gh: GitHubCli | undefined): PullStates {
         request.waiting.push({ resolve, reject });
         schedule();
       });
+    },
+    diff(raw, pull) {
+      const url = keyOf(raw);
+      if (!url || !readDiff)
+        return Promise.reject(new GhUnavailable("Reading diffs needs gh"));
+      const key = JSON.stringify([
+        pull.repository,
+        pull.base,
+        pull.head,
+        pull.merged,
+        held(url)?.checklist?.size,
+      ]);
+      const kept = diffs.get(url);
+      diffs.delete(url);
+      if (kept?.key === key) {
+        diffs.set(url, kept);
+        return kept.diff;
+      }
+      // Shared, so no one reader's leaving cancels it: a panel closed while
+      // it reads ignores the answer, and the next one opened takes it.
+      const diff = readDiff(pull).catch((error: unknown) => {
+        if (diffs.get(url)?.diff === diff) diffs.delete(url);
+        throw error;
+      });
+      diffs.set(url, { key, diff });
+      for (const old of diffs.keys())
+        if (diffs.size > KEPT_DIFFS) diffs.delete(old);
+      return diff;
     },
   };
 }

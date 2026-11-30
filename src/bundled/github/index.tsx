@@ -81,7 +81,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
   // A pull request's state is nobody's community's: one store serves every
   // session's sidebar, every link in messages, the panel and agents, so one
   // shown in several places costs one read.
-  const states = createPullStates(gh);
+  const states = createPullStates(gh, diff);
   const memory = createPanelMemory();
   const pulls = new WeakMap<RelaySession, SoloPulls>();
   const pullsFor = (session: RelaySession) => {
@@ -364,8 +364,8 @@ export function GitHubPanel({
   const [attempt, retry] = useState(0);
   const reference = useMemo(() => parseGitHubReference(target), [target]);
   const own = useMemo(
-    () => (shared ? undefined : createPullStates(gh)),
-    [shared, gh],
+    () => (shared ? undefined : createPullStates(gh, diff)),
+    [shared, gh, diff],
   );
   const states = shared ?? own;
   const [ownMemory] = useState(createPanelMemory);
@@ -466,6 +466,11 @@ function ObjectPanel({
       ? stateIcons[state as keyof typeof stateIcons]
       : undefined;
   const [owner, repositoryName] = reference.repository.split("/");
+  // The store keeps the diff, so a panel opened again shows it at once.
+  const readDiff = useCallback<GitHubDiff>(
+    (pull) => states.diff(reference.url, pull),
+    [states, reference.url],
+  );
   const files =
     diff && gh && typeof loaded === "object" && loaded.checklist
       ? {
@@ -476,7 +481,7 @@ function ObjectPanel({
             loaded.checklist.state === "merged"
               ? Number(reference.label.slice(1))
               : undefined,
-          diff,
+          diff: readDiff,
         }
       : undefined;
   const counts =
