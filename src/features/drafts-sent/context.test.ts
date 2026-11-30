@@ -150,11 +150,11 @@ it("counts agent replies and patches, and leaves out replies their author delete
         created_at: 1700,
         tags: [team, ["e", ownerDeleted.id], ["k", "40002"]],
       }),
-      // Someone else can't delete it; neither can an unconfirmed send.
+      // Someone else can't delete it with kind 5; neither can an unconfirmed send.
       event({
         id: "0".repeat(64),
         pubkey: scout,
-        kind: 9005,
+        kind: 5,
         created_at: 1700,
         tags: [team, ["e", kept.id]],
       }),

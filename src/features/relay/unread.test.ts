@@ -417,17 +417,18 @@ it.each([5, 9005])(
     expect(h.snapshot().observedCount).toBe(1);
     const window = h.session.channels.window("room");
     expect(window.rows).toHaveLength(0);
-    const deletion = (author: typeof h.alice, ids = [row.id]) =>
+    const deletion = (author: typeof h.alice, ids = [row.id], as = kind) =>
       signed(author, {
-        kind,
+        kind: as,
         content: "",
         tags: [["h", "room"], ...ids.map((id) => ["e", id])],
       });
-    h.emit([deletion(h.viewer)]);
+    h.emit([deletion(h.viewer, [row.id], 5)]);
     expect(h.snapshot().observedCount).toBe(1);
     h.emit([deletion(h.alice, [row.id, "f".repeat(64)])]);
     expect(h.snapshot().observedCount).toBe(1); // Explicit #h cannot launder an unknown target.
-    h.emit([deletion(h.alice)]);
+    // The relay accepts a 9005 only from someone allowed to remove the target.
+    h.emit([deletion(kind === 9005 ? keypair() : h.alice)]);
     expect(h.snapshot().observedCount).toBe(0);
     expect(h.session.channels.window("room")).toBe(window);
   },

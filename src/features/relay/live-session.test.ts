@@ -2794,3 +2794,32 @@ describe("session recovery and the live reconnect wait", () => {
     }
   });
 });
+
+it("a moderator's relay-accepted removal hides a cached row for another viewer, across a reconnect", async () => {
+  const h = reconnectHarness();
+  const moderator = keypair();
+  try {
+    const seen = message(h.alice, "c", "abuse", 10);
+    const removal = signed(moderator, {
+      kind: 9005,
+      content: "",
+      created_at: 20,
+      tags: [
+        ["h", "c"],
+        ["e", seen.id],
+      ],
+    });
+    await h.list();
+    await h.open(seen);
+    h.live.receive([removal]);
+    await flush();
+    expect(h.rows()).toEqual([]);
+    await h.dropAndReplay([removal]);
+    h.read().respond(h.page("head", [seen, removal], null));
+    await flush();
+    expect(h.rows()).toEqual([]);
+    expect(h.window()).toMatchObject({ status: "ready", error: undefined });
+  } finally {
+    h.owner.dispose();
+  }
+});

@@ -235,7 +235,9 @@ export function messageAuthor(
 /** A relay-verified NIP-09 that passed the relay's author/agent-owner check
  * removes its target. Keep this predicate shared by timeline and unread evidence.
  * Attributed owner deletion applies only to message kinds; reactions retain
- * ordinary raw-author deletion semantics. */
+ * ordinary raw-author deletion semantics. The relay stores a kind 9005 only
+ * after authorizing its signer to remove that target from the deletion's
+ * channel, so a moderator's 9005 applies to any row homed in that channel. */
 export function deletionApplies(
   deletion: EventData,
   event: EventData,
@@ -243,7 +245,11 @@ export function deletionApplies(
 ) {
   const messageKind = [9, 40002].includes(event.kind);
   const nip09 = deletion.kind === 5 || deletion.kind === 9005;
+  const home = channelRowChannel(event);
   return (
+    (deletion.kind === 9005 &&
+      !!home &&
+      deletion.tags.some(([name, value]) => name === "h" && value === home)) ||
     (nip09 && deletion.pubkey === event.pubkey) ||
     (nip09 &&
       messageKind &&
