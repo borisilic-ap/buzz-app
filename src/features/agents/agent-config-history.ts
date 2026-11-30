@@ -327,7 +327,7 @@ export type SettingsCheck = Readonly<{
   schema: SettingsSchema;
   /** The agent's owner: a revert to another member's revision drops the MCP
    * servers it carries, so the owner never signs them. */
-  owner?: string;
+  owner: string;
 }>;
 
 /** Why a revision isn't config this client could start, or undefined. A

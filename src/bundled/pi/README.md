@@ -45,8 +45,8 @@ npm install --package-lock-only --ignore-scripts --omit-lockfile-registry-resolv
 ## MCP servers
 
 Pi has no MCP client, so the host is one, with `@modelcontextprotocol/client`.
-The agent's approved, enabled servers come in its `open`, each with its values
-under their real names; `key` changes with the approval or a values save, and
+The agent's enabled servers come in its `open`, each with its values
+under their real names; `key` changes with the list or a values save, and
 only then does the host close the old servers and start the new ones as the
 `mcp` extension. That ends calls still running in the agent's other
 conversations.

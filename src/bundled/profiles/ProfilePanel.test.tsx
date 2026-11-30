@@ -626,7 +626,7 @@ it("focuses Previous versions when opening recovery from profile Activity", asyn
         version: 0,
       },
     ],
-    settings: { agentType: "test/echo", schema: {} },
+    settings: { agentType: "test/echo", schema: {}, owner: "o" },
   };
   const dispose = renderAgentActivity(
     [

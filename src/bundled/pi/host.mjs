@@ -1823,7 +1823,7 @@ export function serve({
     return undefined;
   }
 
-  /** Starts the agent's MCP servers when their approval or values changed
+  /** Starts the agent's MCP servers when their list or values changed
    * since the last open, one change at a time. The old ones close first,
    * which ends their calls still running in the agent's other
    * conversations. Servers that finish connecting after the agent began

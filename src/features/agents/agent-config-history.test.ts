@@ -391,7 +391,11 @@ describe("revert", () => {
         title: "Agent settings",
         content: JSON.stringify({ version: 1, settings: {}, ...body }),
       });
-    const check = { agentType: "goose", schema: {} } as const;
+    const check = {
+      agentType: "goose",
+      schema: {},
+      owner: "c".repeat(64),
+    } as const;
     const note = (tag: string) => ({ "org.example": { data: 1, tag } });
     const notesIn = (template: { content: string; tags: string[][] }) => ({
       notes: JSON.parse(template.content).pluginNotes,
@@ -484,7 +488,11 @@ describe("revert", () => {
       ...expected,
       type: "buzz.agent.settings" as const,
     };
-    const check = { agentType: "goose", schema: { model: "string" } } as const;
+    const check = {
+      agentType: "goose",
+      schema: { model: "string" },
+      owner: "c".repeat(64),
+    } as const;
     const settings = (id: string, prev: string | undefined, body: object) =>
       rev(id, prev, {
         type: "buzz.agent.settings",

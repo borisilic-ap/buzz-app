@@ -1,6 +1,6 @@
 // goose starts a loaded session's saved extensions as they were, before
 // Buzz can change them, so a session resumes only on the MCP setup it was
-// started on: the agent's approved list, whether it is strict, goose's own
+// started on: the agent's list, whether it is strict, goose's own
 // extension config, and which values the agent's servers have here. Any
 // change leaves it for a new session. Values themselves are never hashed:
 // a counter says they changed.

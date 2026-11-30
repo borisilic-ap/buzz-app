@@ -265,6 +265,20 @@ describe("start resolution", () => {
     },
   );
 
+  it("pauses nothing when another member's revision carries no MCP servers", () => {
+    const { store } = seeded();
+    const body = { agentType: "claude-code", settings: {} };
+    install(store, settings, revision(body, "update", generateSecretKey()));
+    const start = resolveStart(input(store));
+    if (!start.ok) throw new Error(start.reason);
+    const config = start.config as {
+      mcpServers?: unknown;
+      mcpPaused?: unknown;
+    };
+    expect(config.mcpPaused).toBeUndefined();
+    expect(config.mcpServers).toBeUndefined();
+  });
+
   it("starts MCP servers only from a revision the owner published", () => {
     const mcpServers = { servers: [], disabledInherited: ["github"] };
     const body = { agentType: "claude-code", settings: {}, mcpServers };

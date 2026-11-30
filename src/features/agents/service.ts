@@ -1346,7 +1346,7 @@ export type AgentType<Config = unknown> = {
   ): Promise<readonly SessionUsage[]>;
   /** The settings that sync across devices and how they merge into this
    * device's config. Without it, the type's settings never sync. */
-  /** Runs an owner-approved list of MCP servers for each agent, by these
+  /** Runs the owner's list of MCP servers for each agent, by these
    * transports; `inherited` names the servers its own config has, which
    * the owner can turn off but not edit. Without it, the type has none. */
   mcpServers?: Readonly<{

@@ -157,7 +157,7 @@ const CHAT = [9, 40002];
 const WAKE = "plugin/";
 
 /** An agent's MCP servers as Pi's host takes them: `key` changes with the
- * approval or the values, and a new one replaces the servers. */
+ * list or the values, and a new one replaces the servers. */
 type PiMcp = Readonly<{
   key: string;
   /** The agent's workspace, where its local servers start, as in Claude
@@ -305,7 +305,7 @@ export class PiRuntime {
   /** Agents with a protection binding, which never use the shared host. */
   private bound = new Set<AgentKey>();
   /** Each agent's MCP servers as last sent to Pi, values included, by the
-   * approval and value saves they came from: read from the keychain only
+   * list and value saves they came from: read from the keychain only
    * when either changes. */
   private readonly mcpSent = new Map<AgentKey, PiMcp>();
   /** Each agent's opens, one after another, so an older one's MCP list can't
@@ -1759,8 +1759,8 @@ export class PiRuntime {
 
   /** The agent's MCP servers, which Pi's host starts and connects to as it
    * opens the agent, each with its own values under their real names. A
-   * protected agent has none. An unapproved list fails the open, as it
-   * fails the other harnesses' launches. */
+   * protected agent has none, nor does one whose list is paused or
+   * malformed. */
   private async mcp(
     agent: AgentKey,
     entry: Entry,

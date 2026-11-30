@@ -25,6 +25,8 @@ export type Config = {
   preset?: typeof PRESET;
   /** The MCP server list, from a revision the owner published. */
   mcpServers?: unknown;
+  /** Why the list doesn't start: someone other than the owner wrote it. */
+  mcpPaused?: string;
 };
 export type Model = {
   model: string;
@@ -86,6 +88,9 @@ export function config(raw: unknown): Config {
     ...(value.preset === PRESET ? { preset: PRESET } : {}),
     // The list, from a revision the owner published.
     ...(value.mcpServers !== undefined ? { mcpServers: value.mcpServers } : {}),
+    ...(typeof value.mcpPaused === "string"
+      ? { mcpPaused: value.mcpPaused }
+      : {}),
   };
 }
 export const effortName = (effort: string) =>

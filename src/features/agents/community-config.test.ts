@@ -62,7 +62,12 @@ const tag = (event: RelayEvent, name: string) =>
 const sign = (template: EventTemplate, signer = key) =>
   finalizeEvent(template, signer) as RelayEvent;
 /** The owner's settings with an MCP server list, signed by `signer`. */
-async function mcpHead(room: string, prev: RelayEvent, signer: Uint8Array) {
+async function mcpHead(
+  room: string,
+  prev: RelayEvent,
+  signer: Uint8Array,
+  mcpServers: unknown = { servers: [], disabledInherited: ["github"] },
+) {
   const d = await artifactD("buzz.agent.settings", room);
   return sign(
     artifactTemplate({
@@ -76,7 +81,7 @@ async function mcpHead(room: string, prev: RelayEvent, signer: Uint8Array) {
         version: 1,
         agentType: "example/echo",
         settings: { model: "a" },
-        mcpServers: { servers: [], disabledInherited: ["github"] },
+        mcpServers,
       }),
     }),
     signer,
@@ -782,6 +787,37 @@ describe("saving and History", () => {
         kept,
       );
     }
+  });
+
+  it("resets over another member's empty list with an owner revision that carries none", async () => {
+    const typed = {
+      ...agent,
+      schema: { model: "string" },
+      config: { instructions: "local text", model: "a" },
+    } as const;
+    const f = setup({ owner: getPublicKey(key) });
+    await f.configs.attach([typed]);
+    const d = await artifactD("buzz.agent.settings", channel);
+    const opened = f.heads.get(d);
+    if (!opened) throw new Error("No settings head");
+    const empty = { servers: [], disabledInherited: [] };
+    const other = await mcpHead(channel, opened, generateSecretKey(), empty);
+    f.heads.set(d, other);
+    await f.configs.save(typed, typed.config, { settings: opened.id });
+    const head = f.heads.get(d);
+    // Reset saves the empty list over the head it reads.
+    expect(
+      (
+        await f.configs.save(
+          typed,
+          { ...typed.config, mcpServers: empty },
+          { settings: head?.id ?? null },
+        )
+      ).settings?.status,
+    ).toBe("saved");
+    const reset = f.heads.get(d);
+    expect(reset?.pubkey).toBe(getPublicKey(key));
+    expect(JSON.parse(reset?.content ?? "{}")).not.toHaveProperty("mcpServers");
   });
 
   it("saves only a changed side, on the head the editor opened", async () => {

@@ -1,5 +1,6 @@
 // Wires config channels into one bound community: the relay's support check,
 // then for each agent its config channel, live sync, and online saves.
+import { listOf } from "./mcp-servers";
 import { notesOf } from "./plugin-notes";
 import { onRecommended, PRESET } from "./recommended";
 import type { RelayEvent } from "../relay/events";
@@ -106,12 +107,21 @@ export function fields(
     ...(pluginNotes && {
       pluginNotes: Object.keys(pluginNotes).length ? pluginNotes : undefined,
     }),
-    // The MCP server list; left out, the head's stays.
+    // The MCP server list; left out, the head's stays. An empty one is
+    // published as none (undefined drops the head's), so a Reset over
+    // another member's revision always publishes.
     ...("mcpServers" in config && {
-      mcpServers: (config as { mcpServers?: unknown }).mcpServers,
+      mcpServers: emptyList((config as { mcpServers?: unknown }).mcpServers)
+        ? undefined
+        : (config as { mcpServers?: unknown }).mcpServers,
     }),
   };
 }
+
+const emptyList = (value: unknown) => {
+  const list = listOf(value);
+  return !!list && !list.servers.length && !list.disabledInherited.length;
+};
 
 /** Whether saving `config` would change the side's head. */
 export function changes(

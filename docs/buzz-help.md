@@ -253,7 +253,7 @@ if that desktop app is up and running.
   you open it and offers **Restart agent**. Codex picks up changes to its own
   config on its next message.
 - Editing a server keeps its switch as it was. A blank value keeps the saved
-  one. If a list can't be used, **Reset MCP servers** saves an empty one.
+  one. If a list can't be used, **Reset MCP servers** clears it.
 - A goose agent starts a new session when its MCP servers, their values or
   goose's own extensions change, since goose keeps a session's servers as it
   started them. A change to only a goose extension's working folder doesn't
