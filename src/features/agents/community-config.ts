@@ -2,9 +2,7 @@
 // then for each agent its config channel, live sync, and online saves.
 import { notesOf } from "./plugin-notes";
 import { onRecommended, PRESET } from "./recommended";
-import type { EventTemplate } from "nostr-tools";
 import type { RelayEvent } from "../relay/events";
-import type { RelayWriter } from "../relay/transport";
 import type { RelaySession } from "../relay/session";
 import {
   type AgentConfigStore,
@@ -108,8 +106,7 @@ export function fields(
     ...(pluginNotes && {
       pluginNotes: Object.keys(pluginNotes).length ? pluginNotes : undefined,
     }),
-    // The owner-signed MCP server list, kept as signed; left out, the
-    // head's stays.
+    // The MCP server list; left out, the head's stays.
     ...("mcpServers" in config && {
       mcpServers: (config as { mcpServers?: unknown }).mcpServers,
     }),
@@ -201,6 +198,7 @@ export async function communityConfig(
     channels: createConfigChannels(session, owner, feed),
     sync,
     writer: createConfigWriter({
+      owner,
       read: feed.read,
       writer,
       store,
@@ -219,10 +217,7 @@ export async function communityConfig(
     historyChanged: input.historyChanged,
     dispose: stopReconnected,
   });
-  return Object.assign(configs, {
-    sign: (template: EventTemplate, signal: AbortSignal) =>
-      writer.sign(template, signal),
-  });
+  return configs;
 }
 
 /** Per-agent config channels over one community's sync and writer. */
@@ -446,7 +441,12 @@ export function agentConfigs(
     ).catch(() => undefined);
     if (disposed || !head || "problem" in checkedHead(head, source.expected))
       return;
-    await writer.save(local, JSON.parse(head.content), null);
+    const body = JSON.parse(head.content) as Record<string, unknown>;
+    await writer.save(
+      local,
+      head.pubkey === owner ? body : { ...body, mcpServers: undefined },
+      null,
+    );
   }
 
   /** Moves a side's local config into its empty channel as the first
@@ -733,7 +733,4 @@ export function agentConfigs(
   };
 }
 
-export type CommunityConfig = ReturnType<typeof agentConfigs> & {
-  /** Signs as the owner: an agent's MCP server approval. */
-  sign?: RelayWriter["sign"];
-};
+export type CommunityConfig = ReturnType<typeof agentConfigs>;

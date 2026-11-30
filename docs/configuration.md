@@ -160,19 +160,13 @@ Unset, the create form has no Automatic option.
   `settings` in the agent's settings revision (kind 45010), with a matching
   `["preset", "recommended"]` tag. Older versions keep it when they edit.
 
-### MCP server approvals (kind 45015)
+### MCP servers
 
 An agent's own MCP servers sync as `mcpServers` in its settings revision
-(kind 45010). The value is a whole Nostr event of kind 45015, signed by the
-agent's owner, and never published on its own:
+(kind 45010):
 
 ```json
-{
-  "kind": 45015,
-  "pubkey": "<owner>",
-  "tags": [["agent", "<agent pubkey>"], ["seq", "3"]],
-  "content": "{\"version\":1,\"servers\":[...],\"disabledInherited\":[\"<name>\"]}"
-}
+{ "servers": [...], "disabledInherited": ["<name>"] }
 ```
 
 Each server is `{ "name", "enabled", "slot", "transport": "stdio", "command",
@@ -185,25 +179,12 @@ index item lists the agent's slots, so sign-out can find and erase them all.
 `disabledInherited` names the servers from the harness's own config that the
 owner turned off.
 
-Which event a device uses:
-- It uses an event only when the owner signed it for that agent, and its `seq`
-  is not lower than the one this device last used. At an equal `seq`, the
-  event with the lower id wins, so two devices that saved at once settle on
-  the same list. An older or invalid event is refused, and the agent doesn't
-  start.
-- Each saved list has a `seq` one higher than any this device used or the
-  settings carry.
-- **Never configured:** there is no `mcpServers` and this device has never
-  used one for the agent. The agent has no servers of its own and turns off
-  none of the harness's.
-- **Left out:** a settings revision without `mcpServers` after this device
-  used one. That happens when an older version saves the settings. The
-  device keeps using the event it last used, which it keeps whole and checks
-  again. If it can't recover or read that event, the agent doesn't start
-  until the owner resets its servers.
-- **Cleared:** a signed event whose `servers` and `disabledInherited` are
-  empty. That is how a reset and removing every server are stored. It is not
-  the same as never configured, because it is newer than every list before it.
+Any member of the agent's config channel, the agent included, can publish its
+settings. So a device starts the list only from a revision the agent's owner
+published; from anyone else's, the agent starts with no servers of its own and
+turns off none of the harness's, and its MCP servers section says why. The
+owner's own saves never carry such a list forward: a save, a channel reseed or
+a History revert over another member's revision drops it.
 
 A bundled plugin can replace the setup per launch with
 `ctx.agents.recommend(source)`, for example per team. Buzz waits up to five

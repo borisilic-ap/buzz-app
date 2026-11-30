@@ -224,14 +224,7 @@ describe("diff", () => {
       JSON.stringify({
         version: 1,
         settings: {},
-        mcpServers: {
-          kind: 45015,
-          content: JSON.stringify({
-            version: 1,
-            servers,
-            disabledInherited: [],
-          }),
-        },
+        mcpServers: { servers, disabledInherited: [] },
       });
     const docs = {
       name: "docs",
@@ -277,14 +270,7 @@ describe("diff", () => {
       JSON.stringify({
         version: 1,
         settings: {},
-        mcpServers: {
-          kind: 45015,
-          content: JSON.stringify({
-            version: 1,
-            servers: [server],
-            disabledInherited,
-          }),
-        },
+        mcpServers: { servers: [server], disabledInherited },
       });
     const tool = {
       name: "tool",
@@ -464,6 +450,33 @@ describe("revert", () => {
         ),
       ),
     ).toEqual({ notes: note("old"), tags: [["note", "org.example", "old"]] });
+  });
+
+  it("brings back MCP servers only from a revision the owner published", () => {
+    const settingsExpected = {
+      ...expected,
+      type: "buzz.agent.settings" as const,
+    };
+    const mcpServers = { servers: [], disabledInherited: ["github"] };
+    const target = (pubkey: string) => ({
+      ...rev("r0", undefined, {
+        type: "buzz.agent.settings",
+        content: JSON.stringify({ version: 1, settings: {}, mcpServers }),
+      }),
+      pubkey,
+    });
+    const head = rev("r1", "r0", {
+      type: "buzz.agent.settings",
+      content: JSON.stringify({ version: 1, settings: {} }),
+    });
+    const owner = "c".repeat(64);
+    const check = { agentType: "goose", schema: {}, owner } as const;
+    const reverted = (pubkey: string) =>
+      JSON.parse(
+        revertTemplate(settingsExpected, head, target(pubkey), check).content,
+      ).mcpServers;
+    expect(reverted(owner)).toEqual(mcpServers);
+    expect(reverted("a".repeat(64))).toBeUndefined();
   });
 
   it("checks settings against the plugin schema before reverting", () => {

@@ -4023,7 +4023,7 @@ export class CodexRuntime {
     // read; disabled ones still need a transport.
     const list = agent.protection
       ? undefined
-      : startList(settings, agent, Object.keys(own));
+      : startList(settings, Object.keys(own));
     const off = new Set(list?.disabledInherited);
     const values = list?.servers.length ? await mcpValues(agent.pubkey) : {};
     const mcp = {

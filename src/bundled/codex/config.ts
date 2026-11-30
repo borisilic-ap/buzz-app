@@ -23,7 +23,7 @@ export type Config = {
   compactAt?: string;
   /** On Recommended, whose model and thinking level runs replace these. */
   preset?: typeof PRESET;
-  /** The owner-signed MCP server list, as signed; a launch checks it. */
+  /** The MCP server list, from a revision the owner published. */
   mcpServers?: unknown;
 };
 export type Model = {
@@ -84,7 +84,7 @@ export function config(raw: unknown): Config {
       ? { compactAt: value.compactAt as string }
       : {}),
     ...(value.preset === PRESET ? { preset: PRESET } : {}),
-    // The owner-signed list, as signed: a launch checks it.
+    // The list, from a revision the owner published.
     ...(value.mcpServers !== undefined ? { mcpServers: value.mcpServers } : {}),
   };
 }

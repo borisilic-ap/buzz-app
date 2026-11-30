@@ -2341,7 +2341,7 @@ it("keeps the MCP server editor out of the settings form", async () => {
     config: DEFAULT_CONFIG,
   } as Agent<Config>;
   const save = vi.fn(async (_config: Config) => undefined);
-  const approveMcp = vi.fn(async () => {});
+  const setMcp = vi.fn(async () => {});
   const { container } = render(
     <SettingsTab
       agent={agent}
@@ -2350,7 +2350,7 @@ it("keeps the MCP server editor out of the settings form", async () => {
       settingsContent={
         <div data-testid="host-rows">
           <AgentMcpServers
-            agents={{ approveMcp }}
+            agents={{ setMcp }}
             agent={agent}
             capability={{ transports: ["stdio"], label: "goose" }}
             restartAgent={async () => {}}
@@ -2366,6 +2366,6 @@ it("keeps the MCP server editor out of the settings form", async () => {
   await user.type(screen.getByLabelText("Command"), "/bin/jambot");
   expect(container.querySelector("form form")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(approveMcp).toHaveBeenCalledOnce());
+  await waitFor(() => expect(setMcp).toHaveBeenCalledOnce());
   expect(save).not.toHaveBeenCalled();
 });

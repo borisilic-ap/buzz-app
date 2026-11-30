@@ -1,18 +1,12 @@
-// An agent's own MCP servers: a list its owner approves by signing it, kept in
-// the agent's settings and synced with them. Another channel member can write
-// the settings around it (NIP-AP) but can't sign the list, so a device starts
-// only a list its owner signed. Values of env vars and headers never sync:
+// An agent's own MCP servers: a list kept in the agent's settings and synced
+// with them. Any member of its config channel, the agent too, can publish its
+// settings (NIP-AP), so a device starts only a list from a revision the owner
+// published. Values of env vars and headers never sync:
 // they stay in this device's credential store (`agent_env.rs`), under names
 // `envName` gives, and only their names are in the list. Each server's values
 // sit under its `slot`, which a save that changes the server replaces, so a
 // published list never finds values meant for another definition.
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { verifyEvent, type EventTemplate } from "nostr-tools";
-import type { RelayEvent } from "../relay/events";
-
-/** The approval's kind. It is never published on its own: it travels inside
- * the agent's `buzz.agent.settings` body as `mcpServers`. */
-export const MCP_APPROVAL_KIND = 45015;
 
 export type McpServer = Readonly<
   { name: string; enabled: boolean; slot: string } & (
@@ -57,7 +51,7 @@ export function isHttpUrl(url: string) {
 }
 
 /** Whether `v` is a server a list can hold: the one check the form and the
- * parser share, so the owner can't sign what a launch refuses. */
+ * parser share, so the owner can't save what a launch refuses. */
 export function isServer(v: unknown): v is McpServer {
   if (!v || typeof v !== "object") return false;
   const s = v as Record<string, unknown>;
@@ -75,226 +69,49 @@ export function isServer(v: unknown): v is McpServer {
         isKeys(s.headers);
 }
 
-/** The list in an approval's content, or undefined when it isn't one. */
-export function listOf(content: string): McpList | undefined {
-  try {
-    const body = JSON.parse(content) as Record<string, unknown>;
-    if (body.version !== 1) return undefined;
-    const { servers, disabledInherited } = body;
-    if (!Array.isArray(servers) || !servers.every(isServer)) return undefined;
-    if (!isStrings(disabledInherited)) return undefined;
-    if (new Set(servers.map((s) => s.name)).size !== servers.length)
-      return undefined;
-    if (new Set(servers.map((s) => s.slot)).size !== servers.length)
-      return undefined;
-    return { servers, disabledInherited };
-  } catch {
+/** The list `value` holds, or undefined when it isn't one. */
+export function listOf(value: unknown): McpList | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { servers, disabledInherited } = value as Record<string, unknown>;
+  if (!Array.isArray(servers) || !servers.every(isServer)) return undefined;
+  if (!isStrings(disabledInherited)) return undefined;
+  if (new Set(servers.map((s) => s.name)).size !== servers.length)
     return undefined;
-  }
+  if (new Set(servers.map((s) => s.slot)).size !== servers.length)
+    return undefined;
+  return { servers, disabledInherited };
 }
 
-const tag = (event: RelayEvent, name: string) =>
-  event.tags.find((t) => t[0] === name)?.[1];
-const seqOf = (event: RelayEvent) => Number(tag(event, "seq"));
+/** Why an agent's settings carry servers it won't start: someone other than
+ * its owner published them, so they could run anything on its devices. */
+export const NOT_OWNERS =
+  "Someone other than this agent's owner last changed its settings, so its MCP servers are paused. Reset them, or go back to the owner's revision in History.";
 
-/** The unsigned approval of `list` for `agent` at `seq`; the owner signs it. */
-export const approvalTemplate = (
-  agent: string,
-  seq: number,
-  list: McpList,
-): EventTemplate => ({
-  kind: MCP_APPROVAL_KIND,
-  created_at: Math.floor(Date.now() / 1000),
-  tags: [
-    ["agent", agent],
-    ["seq", String(seq)],
-  ],
-  content: JSON.stringify({ version: 1, ...list }),
-});
-
-/** The next approval's `seq`: past every one this device accepted and the
- * synced one, when it is the owner's for this agent. Nothing else counts, so
- * a forged head can't push the counter out of reach. */
-export function nextSeq(agent: string, owner: string, current?: unknown) {
-  const head = isEvent(current) && signedFor(current, owner, agent);
-  // An unreadable record counts as none, so Reset can still replace it.
-  const last = seen(agent);
-  const seq = Math.max(last ? last.seq : 0, head ? seqOf(current) : 0) + 1;
-  if (!Number.isSafeInteger(seq))
-    throw new Error("These MCP servers can't be changed");
-  return seq;
-}
-
-const isEvent = (v: unknown): v is RelayEvent =>
-  !!v && typeof v === "object" && typeof (v as RelayEvent).sig === "string";
-
-/** The approval a device last accepted, kept whole, so a settings save
- * that leaves it out doesn't read as never configured. One item per agent,
- * so a damaged record affects only its own agent. */
-type Seen = { seq: number; id: string; event?: RelayEvent };
-const SEEN_PREFIX = "buzz.agents.mcp-approval.v2:";
-/** The record for `agent`: none when this device never accepted one, or
- * `false` when it can't be read or isn't a record, which is never "none". */
-function seen(agent: string): Seen | undefined | false {
-  // No storage at all, as outside a browser, has never kept a record.
-  if (typeof localStorage === "undefined") return undefined;
-  let text: string | null;
-  try {
-    text = localStorage.getItem(SEEN_PREFIX + agent);
-  } catch {
-    return false;
-  }
-  if (text === null) return undefined;
-  try {
-    const record = JSON.parse(text) as Partial<Seen> | null;
-    if (
-      !record ||
-      typeof record !== "object" ||
-      !Number.isSafeInteger(record.seq) ||
-      (record.seq as number) <= 0 ||
-      typeof record.id !== "string" ||
-      (record.event !== undefined && !isEvent(record.event))
-    )
-      return false;
-    return record as Seen;
-  } catch {
-    return false;
-  }
-}
-const UNREADABLE =
-  "This device can't read the MCP servers it used for this agent. Reset them to continue.";
-
-/** Records `event` as the approval this device uses for `agent`: the owner's
- * own newest, once published, unless one accepted meanwhile is newer. It
- * replaces an unreadable record, which is how Reset recovers one. */
-export function accept(agent: string, event: RelayEvent) {
-  // Never back: a newer one, or the preferred one at its `seq`, accepted
-  // meanwhile stays.
-  const last = seen(agent);
-  const seq = seqOf(event);
-  if (last && (last.seq > seq || (last.seq === seq && last.id < event.id)))
-    return;
-  localStorage.setItem(
-    SEEN_PREFIX + agent,
-    JSON.stringify({ seq: seqOf(event), id: event.id, event }),
-  );
-}
-
-/** Whether `pubkey` may approve `agent`'s server list. Today only its owner
- * may. A future team binding widens this to the members of the agent's
- * owning channel, never to the agent's own key. */
-export const mayApprove = (pubkey: string, owner: string, agent: string) =>
-  pubkey !== agent && pubkey === owner;
-
-export type Approval =
-  | Readonly<{
-      ok: true;
-      list: McpList;
-      approvedAt: number;
-      /** The approval's id, or none without one. */
-      id?: string;
-      /** Whether it is the one this device kept, the settings having none. */
-      kept?: true;
-    }>
+export type McpStatus =
+  | Readonly<{ ok: true; list: McpList }>
   | Readonly<{ ok: false; reason: string }>;
 
-/** Whether `event` is a valid approval signed for `agent` by one who may. */
-function signedFor(event: RelayEvent, owner: string, agent: string) {
-  try {
-    return (
-      event.kind === MCP_APPROVAL_KIND &&
-      typeof event.pubkey === "string" &&
-      mayApprove(event.pubkey, owner, agent) &&
-      Array.isArray(event.tags) &&
-      tag(event, "agent") === agent &&
-      Number.isSafeInteger(seqOf(event)) &&
-      seqOf(event) > 0 &&
-      typeof event.content === "string" &&
-      // Only its fields: nostr-tools trusts a mark a copy could carry.
-      verifyEvent({
-        id: event.id,
-        pubkey: event.pubkey,
-        created_at: event.created_at,
-        kind: event.kind,
-        tags: event.tags,
-        content: event.content,
-        sig: event.sig,
-      })
-    );
-  } catch {
-    return false;
-  }
+/** The agent's list as its resolved config has it: `mcpServers` only from a
+ * revision its owner published, `mcpPaused` when another's carried some. */
+export function mcpStatus(config: unknown): McpStatus {
+  const c = config as { mcpServers?: unknown; mcpPaused?: unknown } | undefined;
+  if (typeof c?.mcpPaused === "string")
+    return { ok: false, reason: c.mcpPaused };
+  if (c?.mcpServers === undefined) return { ok: true, list: EMPTY_LIST };
+  const list = listOf(c.mcpServers);
+  return list
+    ? { ok: true, list }
+    : { ok: false, reason: "These MCP servers can't be read" };
 }
 
-/** The approval whose id a session's fingerprint holds: the one a launch
- * would use now, kept or synced. */
-export const approvalId = (
-  config: unknown,
-  agent: Readonly<{ pubkey: string; owner: string }>,
-) => {
-  const check = approved(
-    (config as { mcpServers?: unknown } | undefined)?.mcpServers,
-    agent.owner,
-    agent.pubkey,
-  );
-  return check.ok ? (check.id ?? null) : check.reason;
-};
-
-/** Whether this device accepts `approval` as `agent`'s list from `owner`. It
- * must be the owner's signed list for this agent, at a `seq` no older than
- * the newest this device accepted. At an equal `seq`, the lower event id
- * wins, so two devices that saved at once settle on the same list. Accepting
- * one records it. Without an approval, the agent has no servers. */
-export function approved(
-  approval: unknown,
-  owner: string,
-  agent: string,
-): Approval {
-  const last = seen(agent);
-  if (last === false) return { ok: false, reason: UNREADABLE };
-  if (approval === undefined) {
-    if (!last) return { ok: true, list: EMPTY_LIST, approvedAt: 0 };
-    // A settings save that left the list out: the one this device used.
-    const kept = last.event;
-    const list = kept && signedFor(kept, owner, agent) && listOf(kept.content);
-    if (!kept || !list || kept.id !== last.id || seqOf(kept) !== last.seq)
-      return {
-        ok: false,
-        reason:
-          "This agent's settings no longer include the MCP servers this device used. Reset them to continue.",
-      };
-    return {
-      ok: true,
-      list,
-      approvedAt: kept.created_at,
-      id: kept.id,
-      kept: true,
-    };
-  }
-  const unapproved = { ok: false as const, reason: "MCP servers not approved" };
-  if (!isEvent(approval) || !signedFor(approval, owner, agent))
-    return unapproved;
-  const event = { ...approval };
-  const list = listOf(event.content);
-  if (!list) return unapproved;
-  const seq = seqOf(event);
-  if (last && (seq < last.seq || (seq === last.seq && event.id > last.id)))
-    return {
-      ok: false,
-      reason: "These MCP servers are older than ones this device has used",
-    };
-  if (!last || last.seq !== seq || last.id !== event.id || !last.event) {
-    try {
-      accept(agent, event);
-    } catch {
-      // Unrecorded, an older list could be taken for it later.
-      return {
-        ok: false,
-        reason: "This device couldn't record the approved MCP servers",
-      };
-    }
-  }
-  return { ok: true, list, approvedAt: event.created_at, id: event.id };
+/** What a session started with, so only a change to the list restarts it:
+ * the list a launch would use, or null when it would use none. */
+export function mcpFingerprint(config: unknown): string | null {
+  const check = mcpStatus(config);
+  if (!check.ok) return null;
+  return check.list.servers.length || check.list.disabledInherited.length
+    ? JSON.stringify(check.list)
+    : null;
 }
 
 const hex = (text: string) =>
@@ -390,16 +207,16 @@ function serially<T>(agent: string, step: () => Promise<T>): Promise<T> {
 
 /** Saves `next` as the agent's list: stages `values` (new slots' values,
  * by `envName`) beside the saved ones and checks they're there, then has
- * `approve` sign and publish it. Only once that's confirmed does it delete
- * values that neither `next` nor the list `current` accepts now uses. A
+ * `publish` save it with the agent's settings. Only once that's confirmed does it delete
+ * values that neither `next` nor the list `current` has now uses. A
  * failed or unknown publish deletes none, nor does a `current` that isn't
  * known or changes while it looks, since a newer list may need them. */
 export function saveMcp(
   agent: string,
   next: McpList,
   values: readonly Readonly<{ name: string; value: string }>[],
-  approve: (list: McpList) => Promise<void>,
-  current: () => Approval | undefined,
+  publish: (list: McpList) => Promise<void>,
+  current: () => McpStatus | undefined,
 ) {
   return serially(agent, async () => {
     if (!next.servers.every(isServer))
@@ -410,11 +227,16 @@ export function saveMcp(
       if (isTauri() && !values.every((v) => saved.has(v.name)))
         throw new Error("These values couldn't be saved on this device");
     }
-    await approve(next);
+    await publish(next);
     const before = current();
     const names = await mcpValueNames(agent);
     const after = current();
-    if (!before?.ok || !after?.ok || before.id !== after.id) return;
+    if (
+      !before?.ok ||
+      !after?.ok ||
+      JSON.stringify(before.list) !== JSON.stringify(after.list)
+    )
+      return;
     const used = [...next.servers, ...after.list.servers].map((s) =>
       slotPrefix(s.slot),
     );
@@ -443,19 +265,14 @@ export function launchList(
 /** The list an agent starts with from its config's `mcpServers`, as
  * `launchList` gives it; without `inherited`, its enabled servers and every
  * off name, for a harness that matches them against its own config at
- * launch. Throws, so the launch shows why, when the owner
- * didn't approve it. */
+ * launch. A list the owner didn't publish starts none: the Settings tab
+ * says why. */
 export function startList(
   config: unknown,
-  agent: Readonly<{ pubkey: string; owner: string }>,
   inherited?: readonly string[],
 ): McpList {
-  const check = approved(
-    (config as { mcpServers?: unknown } | undefined)?.mcpServers,
-    agent.owner,
-    agent.pubkey,
-  );
-  if (!check.ok) throw new Error(check.reason);
+  const check = mcpStatus(config);
+  if (!check.ok) return EMPTY_LIST;
   if (inherited) return launchList(check.list, inherited);
   return {
     servers: check.list.servers.filter((s) => s.enabled),

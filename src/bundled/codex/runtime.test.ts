@@ -64,7 +64,6 @@ import { wake } from "../../features/agent-harness/wakes";
 import { composeBase } from "../../features/agent-harness/sections/compose";
 import { workspaceCanvas } from "../../features/solo/workspace";
 import type { Wire } from "./rpc";
-import { approvalTemplate } from "../../features/agents/mcp-servers";
 import { ELSEWHERE, REMOTE_UNATTRIBUTED, type ProviderConfig } from "./gateway";
 import {
   unattributedNotice,
@@ -2211,22 +2210,19 @@ it("gives a protected agent none of the user's servers and none of its own, on s
   const f = protectedPreview();
   const handle = f.handle;
   if (!handle) throw new Error("Missing protected handle");
-  const mcpServers = signed(
-    ownerKey,
-    approvalTemplate(pubkey, 1, {
-      servers: [
-        {
-          name: "docs",
-          enabled: true,
-          slot: "0000000000000001",
-          transport: "http",
-          url: "https://docs.test/mcp",
-          headers: [],
-        },
-      ],
-      disabledInherited: [],
-    }),
-  );
+  const mcpServers = {
+    servers: [
+      {
+        name: "docs",
+        enabled: true,
+        slot: "0000000000000001",
+        transport: "http",
+        url: "https://docs.test/mcp",
+        headers: [],
+      },
+    ],
+    disabledInherited: [],
+  };
   const turn = (text: string) => ({
     ...f.delivery(text),
     agent: handle,
@@ -3297,35 +3293,30 @@ it.each([
     expect(params?.summary).toBe(expected);
   },
 );
-it("starts and resumes a thread with the owner's signed MCP servers through the saved settings", async () => {
-  // Where a device records the lists it accepted.
-  vi.stubGlobal("localStorage", memoryStorage());
+it("starts and resumes a thread with the owner's MCP servers through the saved settings", async () => {
   const f = fixture();
-  const mcpServers = signed(
-    ownerKey,
-    approvalTemplate(pubkey, 1, {
-      servers: [
-        {
-          name: "docs",
-          enabled: true,
-          slot: "0000000000000001",
-          transport: "http",
-          url: "https://docs.test/mcp",
-          headers: ["TOKEN"],
-        },
-        {
-          name: "idle",
-          enabled: false,
-          slot: "0000000000000002",
-          transport: "stdio",
-          command: "idle",
-          args: [],
-          env: [],
-        },
-      ],
-      disabledInherited: ["company.tools"],
-    }),
-  );
+  const mcpServers = {
+    servers: [
+      {
+        name: "docs",
+        enabled: true,
+        slot: "0000000000000001",
+        transport: "http",
+        url: "https://docs.test/mcp",
+        headers: ["TOKEN"],
+      },
+      {
+        name: "idle",
+        enabled: false,
+        slot: "0000000000000002",
+        transport: "stdio",
+        command: "idle",
+        args: [],
+        env: [],
+      },
+    ],
+    disabledInherited: ["company.tools"],
+  };
   const turn = (text: string) => {
     const d = f.delivery(text);
     return { ...d, config: { ...(d.config as object), mcpServers } };

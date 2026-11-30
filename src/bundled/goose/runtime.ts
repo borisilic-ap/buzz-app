@@ -152,7 +152,7 @@ import {
   mcpGeneration,
   mcpValues,
   startList,
-  approvalId,
+  mcpFingerprint,
 } from "../../features/agents/mcp-servers";
 import { mcpPrint, savePrint, startedOn } from "./mcp-print";
 
@@ -277,13 +277,9 @@ type Entry = {
   >;
 };
 
-/** The approval the agent's sessions start on now, for fingerprints. */
-const mcpId = (
-  entry: Readonly<{
-    config: unknown;
-    handle?: Readonly<{ pubkey: string; owner: string }>;
-  }>,
-) => (entry.handle ? approvalId(entry.config, entry.handle) : null);
+/** The MCP list the agent's sessions start on now, for fingerprints. */
+const mcpId = (entry: Readonly<{ config: unknown; handle?: unknown }>) =>
+  entry.handle ? mcpFingerprint(entry.config) : null;
 
 export class GooseRuntime {
   private readonly agents = new Map<string, Entry>();
@@ -2232,7 +2228,7 @@ export class GooseRuntime {
       return { servers: [], disabledInherited: [], strict: true };
     // goose's own extensions are known only once it runs: the session
     // matches these off names against them and removes those.
-    const list = startList(entry.config, handle);
+    const list = startList(entry.config);
     const values = list.servers.length ? await mcpValues(handle.pubkey) : {};
     return { ...list, servers: acpServers(list, values) };
   }

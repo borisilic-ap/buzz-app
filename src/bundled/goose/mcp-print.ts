@@ -94,13 +94,13 @@ export const nativePrint = (goose: Pick<GooseProcess, "request">) =>
 export async function mcpPrint(
   goose: Pick<GooseProcess, "request">,
   agent: string,
-  /** The approval a launch uses now, from `approvalId`. */
-  approval: unknown,
+  /** The list a launch uses now, from `mcpFingerprint`. */
+  list: unknown,
   strict: boolean,
 ): Promise<string> {
   const own = strict ? [] : await nativeDefinitions(goose);
   const text = JSON.stringify([
-    approval ?? null,
+    list ?? null,
     strict,
     own,
     mcpGeneration(agent),

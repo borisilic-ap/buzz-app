@@ -3,15 +3,7 @@ import { messageTokenTags } from "../../features/messages/message-tokens";
 import { memoryStorage } from "../../features/agents/test-fakes";
 import { workspaceCanvas } from "../../features/solo/workspace";
 import type { SectionChoices } from "../../features/agent-harness/sections/choices";
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  onTestFinished,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AddedTool } from "../../buzz-mcp/session-tools";
 import {
   type RecommendedRun,
@@ -74,7 +66,6 @@ import {
   standalonePrompt,
 } from "./runtime";
 import { explainTurn } from "./setup";
-import { approvalTemplate } from "../../features/agents/mcp-servers";
 
 describe("sessionTitle", () => {
   it("names the agent, the channel and a thread's root", () => {
@@ -1349,18 +1340,10 @@ describe("GooseRuntime", () => {
   });
 
   it("removes an inherited extension the owner turned off, and only one goose has", async () => {
-    // Where the device records the approval it used.
-    vi.stubGlobal("localStorage", memoryStorage());
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-    });
-    const mcpServers = signed(
-      aliceKey,
-      approvalTemplate(self, 1, {
-        servers: [],
-        disabledInherited: ["nativeprobe", "elsewhere"],
-      }),
-    );
+    const mcpServers = {
+      servers: [],
+      disabledInherited: ["nativeprobe", "elsewhere"],
+    };
     const { deliver, goose } = setup({
       mcpServers,
       extensions: ["nativeprobe", "kept"],

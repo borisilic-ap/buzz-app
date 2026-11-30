@@ -19,7 +19,6 @@ import { Textarea } from "../../shared/design-system/ui/Textarea";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import { useAgentSaveState } from "../../features/agents/AgentSaveButton";
 import {
-  approved,
   EMPTY_LIST,
   envName,
   isServer,
@@ -28,6 +27,7 @@ import {
   type McpList,
   type McpServer,
   type McpTransport,
+  mcpStatus,
   mcpValueNames,
   mcpValues,
   NAME,
@@ -38,7 +38,7 @@ import type { Agent, Agents, AgentType } from "../../features/agents/service";
 import styles from "./AgentEnvironment.module.css";
 
 type Props = Readonly<{
-  agents: Pick<Agents, "approveMcp" | "acceptedMcp">;
+  agents: Pick<Agents, "setMcp" | "currentMcp">;
   agent: Agent;
   capability: NonNullable<AgentType["mcpServers"]>;
   /** Stops the agent's processes, so its next turn starts with the config. */
@@ -77,7 +77,7 @@ const message = (reason: unknown) =>
   reason instanceof Error ? reason.message : String(reason);
 
 /** The agent's own MCP servers, and those from its harness's own config,
- * each with a switch. A change is signed as the owner's approval and syncs
+ * each with a switch. A change saves with the agent's settings and syncs
  * with the agent's settings; values stay on this device. */
 export function AgentMcpServers({
   agents,
@@ -85,11 +85,7 @@ export function AgentMcpServers({
   capability,
   restartAgent,
 }: Props) {
-  const check = approved(
-    (agent.config as { mcpServers?: unknown }).mcpServers,
-    agent.owner,
-    agent.pubkey,
-  );
+  const check = mcpStatus(agent.config);
   const list: McpList = check.ok ? check.list : EMPTY_LIST;
   const [inherited, setInherited] = useState<readonly McpInherited[]>([]);
   // Whether a running process started on a harness config that has changed.
@@ -130,11 +126,10 @@ export function AgentMcpServers({
         next,
         await values(),
         async (list) => {
-          if (!agents.approveMcp)
-            throw new Error("MCP servers can't be set here");
-          await agents.approveMcp(agent.key, list);
+          if (!agents.setMcp) throw new Error("MCP servers can't be set here");
+          await agents.setMcp(agent.key, list);
         },
-        () => agents.acceptedMcp?.(agent.key),
+        () => agents.currentMcp?.(agent.key),
       );
       setSaved(await mcpValueNames(agent.pubkey));
       setDraft(undefined);
@@ -381,11 +376,7 @@ export function AgentMcpServers({
     <div className="mt-section-gap">
       <InlineHeader
         title="MCP servers"
-        subtitle={
-          check.ok && check.approvedAt > 0
-            ? `Servers this agent starts with, approved ${new Date(check.approvedAt * 1000).toLocaleString()}. Values stay on this device.`
-            : "Servers this agent starts with. Values stay on this device."
-        }
+        subtitle="Servers this agent starts with. Values stay on this device."
         actions={
           <Button
             size="sm"

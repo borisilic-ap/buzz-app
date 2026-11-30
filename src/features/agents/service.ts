@@ -2168,11 +2168,11 @@ export type Agents = {
   /** Saves the owner's change. Its name and config change in every
    * community the agent is in; its picture and attention only in this one. */
   save(agent: AgentKey, change: AgentChange): Promise<void>;
-  /** Signs `list` as the owner's approval of the agent's MCP servers and
-   * saves it with the agent's settings, which sync it. */
-  approveMcp?(agent: AgentKey, list: McpList): Promise<void>;
-  /** The list this device accepts for the agent now, from its live config. */
-  acceptedMcp?(agent: AgentKey): Approval | undefined;
+  /** Saves `list` as the agent's MCP servers with its settings, which sync
+   * it. */
+  setMcp?(agent: AgentKey, list: McpList): Promise<void>;
+  /** The list the agent starts with now, from its live config. */
+  currentMcp?(agent: AgentKey): McpStatus | undefined;
   /** The History of each of the agent's synced config sides; undefined while
    * none syncs here. */
   configHistory(agent: AgentKey): ConfigHistory | undefined;
@@ -2546,14 +2546,11 @@ export function teamPrompt(
 export { fromOwner, mentionAuthority } from "./owner-attestation";
 import type { MentionRefusal } from "./owner-attestation";
 import {
-  accept as acceptMcp,
-  type Approval,
-  approvalTemplate,
-  approved,
   type McpInherited,
   type McpList,
+  type McpStatus,
   type McpTransport,
-  nextSeq,
+  mcpStatus,
 } from "./mcp-servers";
 
 /** What Agents needs of the communities: the viewer, the selected one, and
@@ -6592,7 +6589,9 @@ export class AgentsService extends Service implements Agents {
     return {
       read: config.read,
       sides,
-      ...(schema && { settings: { agentType: agent.type, schema } }),
+      ...(schema && {
+        settings: { agentType: agent.type, schema, owner: agent.owner },
+      }),
       settingsProblem: this.otherType(agent)
         ? "These settings belong to another harness. Use a client with that harness to change or restore them."
         : undefined,
@@ -6630,14 +6629,20 @@ export class AgentsService extends Service implements Agents {
   ) {
     if (!change.config || typeof change.config !== "object")
       return this.saveAs(key, change, onRevision);
-    // Its MCP servers change only through `approveMcp` too.
+    // Its MCP servers change only through `setMcp` too: a save keeps the
+    // list the owner published, and drops one they didn't, never signing it.
     const {
       pluginNotes: _,
       mcpServers: __,
+      mcpPaused: ___,
       ...config
-    } = change.config as { pluginNotes?: unknown; mcpServers?: unknown };
+    } = change.config as {
+      pluginNotes?: unknown;
+      mcpServers?: unknown;
+      mcpPaused?: unknown;
+    };
     const live = this.liveAgent(key)?.config as
-      | { mcpServers?: unknown }
+      | { mcpServers?: unknown; mcpPaused?: unknown }
       | undefined;
     const notes = notesOf(live);
     return this.saveAs(
@@ -6647,49 +6652,23 @@ export class AgentsService extends Service implements Agents {
         config: {
           ...config,
           ...(notes && { pluginNotes: notes }),
-          ...(live?.mcpServers !== undefined && {
-            mcpServers: live.mcpServers,
-          }),
+          mcpServers: live?.mcpPaused ? undefined : live?.mcpServers,
         },
       },
       onRevision,
     );
   }
-  async approveMcp(key: AgentKey, list: McpList) {
+  async setMcp(key: AgentKey, list: McpList) {
     const agent = this.liveAgent(key);
     if (!agent) throw new Error("This agent isn't here");
-    const home = this.communityConfigs.get(this.configHome(agent));
-    if (!home?.sign)
+    if (!this.communityConfigs.get(this.configHome(agent)))
       throw new Error("MCP servers can be set once this agent's config syncs");
-    const current = (agent.config as { mcpServers?: unknown }).mcpServers;
-    const approval = await home.sign(
-      approvalTemplate(
-        agent.pubkey,
-        nextSeq(agent.pubkey, agent.owner, current),
-        list,
-      ),
-      AbortSignal.timeout(30_000),
-    );
-    await this.saveAs(key, {
-      config: { ...(agent.config as object), mcpServers: approval },
-    });
-    // Published, it is the newest this device knows; recording it also
-    // replaces a record this device couldn't read.
-    try {
-      acceptMcp(agent.pubkey, approval);
-    } catch {
-      // Unrecorded, the next read records it or says it couldn't.
-    }
+    const { mcpPaused: _, ...config } = agent.config as { mcpPaused?: unknown };
+    await this.saveAs(key, { config: { ...config, mcpServers: list } });
   }
-  acceptedMcp(key: AgentKey) {
+  currentMcp(key: AgentKey) {
     const agent = this.liveAgent(key);
-    return agent
-      ? approved(
-          (agent.config as { mcpServers?: unknown }).mcpServers,
-          agent.owner,
-          agent.pubkey,
-        )
-      : undefined;
+    return agent ? mcpStatus(agent.config) : undefined;
   }
   private liveAgent(key: AgentKey) {
     const { agents, running } = this.snapshot();
@@ -9329,6 +9308,7 @@ export class AgentsService extends Service implements Agents {
       store: this.configStore,
       local: local as object,
       agentType: agent.type,
+      owner: agent.owner,
       ...(settings && merge
         ? {
             settings: {

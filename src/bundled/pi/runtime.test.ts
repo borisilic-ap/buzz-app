@@ -5545,24 +5545,10 @@ it("holds a turn's bind until its reload settles, then binds against the route",
   await f.settled(turn);
 });
 
-it("gives Pi the agent's approved MCP servers, again only when they change", async () => {
-  const { finalizeEvent, generateSecretKey, getPublicKey } = await import(
-    "nostr-tools"
-  );
-  const { approvalTemplate } = await import(
-    "../../features/agents/mcp-servers"
-  );
-  // Where this device keeps the approval it accepted.
-  const kept = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => kept.get(key) ?? null,
-    setItem: (key: string, value: string) => kept.set(key, value),
-  });
+it("gives Pi the agent's MCP servers, again only when they change", async () => {
   const f = setup({
     wait: () => ({ status: "done", answer: 1, text: "Done" }),
   });
-  const owner = generateSecretKey();
-  f.agent.owner = getPublicKey(owner);
   const list = {
     servers: [
       {
@@ -5610,15 +5596,13 @@ it("gives Pi the agent's approved MCP servers, again only when they change", asy
     await delivered.run;
     return f.settled(delivered);
   };
-  const signed = (seq: number, body = list) =>
-    finalizeEvent(approvalTemplate(self, seq, body), owner);
   try {
-    const first = signed(1);
+    const first = list;
     expect(await turn("2", first)).toEqual({ ok: true });
     expect(await turn("3", first)).toEqual({ ok: true });
     const [one, two] = f.host.requests("open");
     expect(one?.params.mcp).toEqual({
-      key: expect.stringContaining(first.id),
+      key: expect.any(String),
       // Local servers start where the agent works.
       cwd: DEFAULT_CONFIG.workspace,
       servers: [
@@ -5637,20 +5621,15 @@ it("gives Pi the agent's approved MCP servers, again only when they change", asy
         },
       ],
     });
-    // The same approval and values keep their key, so Pi keeps its servers.
+    // The same list and values keep their key, so Pi keeps its servers.
     expect(two?.params.mcp).toEqual(one?.params.mcp);
     // An emptied list has no key, so Pi closes them.
-    const none = signed(2, { servers: [], disabledInherited: [] });
+    const none = { servers: [], disabledInherited: [] };
     expect(await turn("4", none)).toEqual({ ok: true });
     expect(f.host.requests("open")[2]?.params.mcp).toEqual({
       key: "",
       servers: [],
     });
-    // An approval this device can't use fails the turn, as in the others.
-    expect((await turn("5", { ...signed(3), sig: "0".repeat(128) })).ok).toBe(
-      false,
-    );
-    expect(f.host.requests("open")).toHaveLength(3);
   } finally {
     vi.unstubAllGlobals();
     await f.runtime.dispose();
@@ -5658,22 +5637,9 @@ it("gives Pi the agent's approved MCP servers, again only when they change", asy
 });
 
 it("keeps a newer MCP list sent while an older one's values were read", async () => {
-  const { finalizeEvent, generateSecretKey, getPublicKey } = await import(
-    "nostr-tools"
-  );
-  const { approvalTemplate } = await import(
-    "../../features/agents/mcp-servers"
-  );
-  const kept = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => kept.get(key) ?? null,
-    setItem: (key: string, value: string) => kept.set(key, value),
-  });
   const f = setup({
     wait: () => ({ status: "done", answer: 1, text: "Done" }),
   });
-  const owner = generateSecretKey();
-  f.agent.owner = getPublicKey(owner);
   const list = {
     servers: [
       {
@@ -5688,8 +5654,11 @@ it("keeps a newer MCP list sent while an older one's values were read", async ()
     ],
     disabledInherited: [],
   };
-  const signed = (seq: number, body = list) =>
-    finalizeEvent(approvalTemplate(self, seq, body), owner);
+  // Another revision of the list, so a launch's key changes.
+  const next = (command: string) => ({
+    ...list,
+    servers: [{ ...list.servers[0], command }],
+  });
   const use = (mcpServers: unknown) =>
     f.runtime.sync([
       { key: self, pubkey: self, config: { ...DEFAULT_CONFIG, mcpServers } },
@@ -5698,7 +5667,7 @@ it("keeps a newer MCP list sent while an older one's values were read", async ()
     (f.runtime as unknown as { open(agent: string): Promise<void> }).open(self);
   const read = values.read;
   try {
-    const first = signed(1);
+    const first = list;
     const delivered = f.deliver(
       {
         type: "mention",
@@ -5716,10 +5685,10 @@ it("keeps a newer MCP list sent while an older one's values were read", async ()
       reading.resolve();
       return slow.promise;
     };
-    use(signed(2));
+    use(next("older-mcp"));
     const older = open();
     await reading.promise;
-    use(signed(3, { servers: [], disabledInherited: [] }));
+    use({ servers: [], disabledInherited: [] });
     const newer = open();
     slow.resolve({});
     await Promise.all([older, newer]);
@@ -5735,7 +5704,7 @@ it("keeps a newer MCP list sent while an older one's values were read", async ()
       waiting.resolve();
       return later.promise;
     };
-    use(signed(4));
+    use(next("later-mcp"));
     const sent = opens.length;
     const retired = open();
     await waiting.promise;

@@ -1,4 +1,4 @@
-import { finalizeEvent, generateSecretKey } from "nostr-tools";
+import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 import { describe, expect, it } from "vitest";
 import type { EventTemplate } from "nostr-tools";
 import type { RelayEvent } from "../relay/events";
@@ -31,6 +31,7 @@ async function setup(
   const read: SnapshotRead = async () => (relay.head ? [relay.head] : []);
   const store = new AgentConfigStore(memoryStorage());
   const writer = createConfigWriter({
+    owner: getPublicKey(key),
     read,
     store,
     maxEventBytes: 512 * 1024,

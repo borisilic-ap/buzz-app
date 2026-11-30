@@ -1,23 +1,17 @@
-// @vitest-environment jsdom
-import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
-  accept,
-  approvalTemplate,
-  approved,
   claudeServers,
   envName,
   isServer,
   launchList,
-  nextSeq,
+  mcpFingerprint,
+  mcpStatus,
+  NOT_OWNERS,
   newSlot,
   type McpList,
   startList,
 } from "./mcp-servers";
 
-const owner = generateSecretKey();
-const OWNER = getPublicKey(owner);
-const AGENT = "a".repeat(64);
 const list: McpList = {
   servers: [
     {
@@ -40,115 +34,34 @@ const list: McpList = {
   ],
   disabledInherited: ["github"],
 };
-const SEEN = `buzz.agents.mcp-approval.v2:${AGENT}`;
-const sign = (seq: number, key = owner, body = list) =>
-  finalizeEvent(approvalTemplate(AGENT, seq, body), key);
+describe("mcpStatus", () => {
+  it("reads the list a resolve kept, and none as empty", () => {
+    expect(mcpStatus({ mcpServers: list })).toEqual({ ok: true, list });
+    expect(startList({})).toEqual({ servers: [], disabledInherited: [] });
+    expect(mcpFingerprint({})).toBeNull();
+  });
 
-beforeEach(() => localStorage.clear());
+  it("starts none of a paused or malformed list, and says why", () => {
+    for (const config of [
+      { mcpServers: list, mcpPaused: NOT_OWNERS },
+      { mcpServers: { servers: [{ name: "x" }], disabledInherited: [] } },
+    ]) {
+      expect(mcpStatus(config).ok).toBe(false);
+      expect(startList(config, ["github"])).toEqual({
+        servers: [],
+        disabledInherited: [],
+      });
+      expect(mcpFingerprint(config)).toBeNull();
+    }
+  });
 
-describe("approved", () => {
-  it("accepts only the owner's signature for this agent", () => {
-    expect(approved(sign(1), OWNER, AGENT)).toMatchObject({ ok: true, list });
-    expect(approved(sign(1, generateSecretKey()), OWNER, AGENT).ok).toBe(false);
-    expect(approved({ ...sign(1), content: "{}" }, OWNER, AGENT).ok).toBe(
-      false,
+  it("fingerprints only the list, so other settings don't restart it", () => {
+    expect(mcpFingerprint({ mcpServers: list, model: "a" })).toBe(
+      mcpFingerprint({ mcpServers: list, model: "b" }),
     );
-    expect(approved(sign(1), OWNER, "b".repeat(64)).ok).toBe(false);
-  });
-
-  it("refuses a list older than one this device used", () => {
-    expect(approved(sign(2), OWNER, AGENT).ok).toBe(true);
-    expect(approved(sign(1), OWNER, AGENT)).toEqual({
-      ok: false,
-      reason: "These MCP servers are older than ones this device has used",
-    });
-  });
-
-  it("breaks an equal-seq tie by the lower id", () => {
-    const a = sign(3);
-    const b = sign(3, owner, { ...list, disabledInherited: [] });
-    const [low, high] = a.id < b.id ? [a, b] : [b, a];
-    expect(approved(high, OWNER, AGENT).ok).toBe(true);
-    expect(approved(low, OWNER, AGENT).ok).toBe(true);
-    expect(approved(high, OWNER, AGENT).ok).toBe(false);
-    expect(approved(low, OWNER, AGENT).ok).toBe(true);
-  });
-
-  it("keeps using the list it accepted when the settings leave it out", () => {
-    const kept = sign(1);
-    expect(approved(kept, OWNER, AGENT).ok).toBe(true);
-    expect(approved(undefined, OWNER, AGENT)).toMatchObject({
-      ok: true,
-      list,
-      id: kept.id,
-      kept: true,
-    });
-    // A list that is there but invalid never falls back.
-    expect(approved({ ...kept, sig: "00" }, OWNER, AGENT).ok).toBe(false);
-    // One it can't recover fails closed, rather than reading as none.
-    const record = JSON.parse(localStorage.getItem(SEEN) ?? "{}");
-    record.event.content = "{}";
-    localStorage.setItem(SEEN, JSON.stringify(record));
-    expect(approved(undefined, OWNER, AGENT).ok).toBe(false);
-  });
-
-  it("fails closed on a record it can't read, and Reset replaces it", () => {
-    const kept = sign(1);
-    for (const corrupt of ["{", "null", '{"seq":"1","id":"x"}', "[]"]) {
-      localStorage.clear();
-      approved(kept, OWNER, AGENT);
-      localStorage.setItem(SEEN, corrupt);
-      for (const approval of [undefined, kept]) {
-        const check = approved(approval, OWNER, AGENT);
-        expect(check.ok).toBe(false);
-        expect(!check.ok && check.reason).toContain("Reset them to continue");
-        expect(() =>
-          startList({ mcpServers: approval }, { pubkey: AGENT, owner: OWNER }),
-        ).toThrow("Reset them to continue");
-      }
-      // Reset: the next seq comes from the settings, and the owner's newly
-      // published list replaces the record.
-      expect(nextSeq(AGENT, OWNER, kept)).toBe(2);
-      const reset = sign(2, owner, { servers: [], disabledInherited: [] });
-      accept(AGENT, reset);
-      expect(approved(reset, OWNER, AGENT)).toMatchObject({ ok: true });
-    }
-    // Storage that throws on read is unreadable too, never none.
-    const getItem = Storage.prototype.getItem;
-    Storage.prototype.getItem = () => {
-      throw new Error("denied");
-    };
-    try {
-      expect(approved(undefined, OWNER, AGENT).ok).toBe(false);
-    } finally {
-      Storage.prototype.getItem = getItem;
-    }
-  });
-
-  it("never throws on a malformed list", () => {
-    for (const bad of [null, 1, "x", { sig: "s" }, { sig: "s", tags: 1 }])
-      expect(approved(bad, OWNER, AGENT).ok).toBe(false);
-  });
-
-  it("counts on only a verified head", () => {
-    expect(nextSeq(AGENT, OWNER, sign(4))).toBe(5);
-    expect(nextSeq(AGENT, OWNER, sign(2 ** 52, generateSecretKey()))).toBe(1);
-    expect(() =>
-      nextSeq(AGENT, OWNER, sign(Number.MAX_SAFE_INTEGER)),
-    ).toThrow();
-  });
-
-  it("takes no list as none", () => {
-    expect(startList({}, { pubkey: AGENT, owner: OWNER })).toEqual({
-      servers: [],
-      disabledInherited: [],
-    });
-    expect(() =>
-      startList(
-        { mcpServers: sign(1, generateSecretKey()) },
-        { pubkey: AGENT, owner: OWNER },
-      ),
-    ).toThrow("MCP servers not approved");
+    expect(mcpFingerprint({ mcpServers: list })).not.toBe(
+      mcpFingerprint({ mcpServers: { ...list, disabledInherited: [] } }),
+    );
   });
 });
 

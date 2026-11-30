@@ -1,6 +1,6 @@
 import { readSubthread } from "../../features/relay/subthread";
 import {
-  approvalId,
+  mcpFingerprint,
   mcpGeneration,
   startList,
 } from "../../features/agents/mcp-servers";
@@ -155,12 +155,9 @@ import { sessionPrompts } from "../../features/agents/session-prompts";
 import { standaloneSessions } from "../../features/agents/standalone-sessions";
 import { withWakes } from "../../features/agents/session-usage";
 
-/** The signed MCP list in a config, as it changes. */
-/** The approval the agent's sessions start on now, for fingerprints. */
-const mcpOf = (
-  config: unknown,
-  handle: Readonly<{ pubkey: string; owner: string }> | undefined,
-) => (handle ? approvalId(config, handle) : null);
+/** The MCP list the agent's sessions start on now, for fingerprints. */
+const mcpOf = (config: unknown, handle: unknown) =>
+  handle ? mcpFingerprint(config) : null;
 
 /** The effort levels Claude lists, which a session can switch to between
  * turns. Claude runs `max` as `xhigh` in a stream-json session, so it is not
@@ -2537,7 +2534,6 @@ export class ClaudeRuntime {
             ? {
                 mcp: startList(
                   entry.config,
-                  handle,
                   (
                     await claudeSnapshot(
                       this.host.readFile?.bind(this.host),

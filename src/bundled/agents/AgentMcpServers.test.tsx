@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { NOT_OWNERS } from "../../features/agents/mcp-servers";
 import type { Agent, AgentType } from "../../features/agents/service";
 import { AgentMcpServers } from "./AgentMcpServers";
 
@@ -34,7 +35,7 @@ function show(
 ) {
   render(
     <AgentMcpServers
-      agents={{ approveMcp: vi.fn() }}
+      agents={{ setMcp: vi.fn() }}
       agent={agent}
       capability={{
         transports: ["stdio", "http"],
@@ -105,29 +106,36 @@ it("says how a harness that needs no restart picks up its config", async () => {
   ).toBeInTheDocument();
 });
 
-it("offers Reset for a record this device can't read, and resets through the owner's approval", async () => {
+it("pauses a list someone else wrote, offering Reset but no approve", async () => {
   const user = userEvent.setup();
-  localStorage.setItem(`buzz.agents.mcp-approval.v2:${agent.pubkey}`, "{");
-  const approveMcp = vi.fn(async () => {
-    localStorage.removeItem(`buzz.agents.mcp-approval.v2:${agent.pubkey}`);
-  });
+  const setMcp = vi.fn(async () => {});
+  const paused = {
+    ...agent,
+    config: { mcpPaused: NOT_OWNERS },
+  } as unknown as Agent;
   render(
     <AgentMcpServers
-      agents={{ approveMcp, acceptedMcp: () => undefined }}
-      agent={agent}
+      agents={{ setMcp, currentMcp: () => undefined }}
+      agent={paused}
       capability={{ transports: ["stdio", "http"], label: "Claude Code" }}
       restartAgent={async () => {}}
     />,
   );
-  expect(
-    await screen.findByText(/can't read the MCP servers it used/),
-  ).toBeInTheDocument();
+  expect(await screen.findByRole("alert")).toHaveTextContent(NOT_OWNERS);
+  expect(screen.getByRole("button", { name: "Add server" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: /approve/i })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Reset MCP servers" }));
   await waitFor(() =>
-    expect(approveMcp).toHaveBeenCalledWith(agent.key, {
+    expect(setMcp).toHaveBeenCalledWith(agent.key, {
       servers: [],
       disabledInherited: [],
     }),
   );
-  localStorage.clear();
+});
+
+it("shows the normal empty state when someone else's settings carry no list", async () => {
+  show(async () => ({ servers: [] }));
+  expect(await screen.findByText("No MCP servers yet")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button", { name: "Add server" })).toBeEnabled();
 });

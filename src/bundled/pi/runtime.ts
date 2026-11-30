@@ -63,7 +63,7 @@ import {
   startingFolder,
 } from "../../features/agents/conversation-folders";
 import {
-  approvalId,
+  mcpFingerprint,
   mcpGeneration,
   mcpValues,
   startList,
@@ -131,7 +131,7 @@ export type Config = Readonly<{
   /** The context size, in tokens, its conversations compact at; unset is
    * Pi's own. This device's only. */
   compactAt?: string;
-  /** The owner's signed MCP server approval (`mcp-servers.ts`). */
+  /** The MCP server list, from a revision the owner published (`mcp-servers.ts`). */
   mcpServers?: unknown;
 }>;
 export const DEFAULT_CONFIG: Config = Object.freeze({
@@ -1768,14 +1768,14 @@ export class PiRuntime {
   ): Promise<PiMcp> {
     const { servers } = handle.protection
       ? { servers: [] }
-      : startList(entry.config, handle);
+      : startList(entry.config);
     if (!servers.length) {
       this.mcpSent.delete(agent);
       return { key: "", servers: [] };
     }
     const cwd = entry.config.workspace;
     const key = JSON.stringify([
-      approvalId(entry.config, handle),
+      mcpFingerprint(entry.config),
       mcpGeneration(handle.pubkey),
       cwd,
     ]);

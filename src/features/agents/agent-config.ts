@@ -334,7 +334,7 @@ export function syncedSettings(
       settings: Record<string, string>;
       recommended?: true;
       pluginNotes?: PluginNotes;
-      /** The owner-signed MCP server list, unchecked: a launch checks it. */
+      /** The MCP server list, unchecked: a start uses it only from the owner. */
       mcpServers?: unknown;
     }>
   | Readonly<{ problem: string; typeMismatch?: true }> {

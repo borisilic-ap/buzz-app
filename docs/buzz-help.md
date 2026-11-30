@@ -232,10 +232,12 @@ if that desktop app is up and running.
   or Goose agent its own MCP servers: a command it runs, or an HTTP URL. The
   list syncs with the agent's settings to your other devices; the values of
   its environment variables and headers stay in this computer's credential
-  store, and a server whose value isn't saved here says so. Each change is
-  signed by you, the agent's owner, and a device starts only a list you
-  signed, so another member of the agent's config channel can't add a
-  command to it. **Approved** shows when you signed the list in use.
+  store, and a server whose value isn't saved here says so. A device starts
+  the list only when you, the agent's owner, made the last change to the
+  agent's settings, so another member of its config channel, the agent
+  included, can't add a command to it. If someone else changed them last,
+  the agent's MCP servers pause until you reset them or go back to your
+  revision in History.
   Protected agents and security reviews run no MCP servers but Buzz's own.
 - The servers in a harness's own config, such as `~/.codex/config.toml`,
   Claude Code's `~/.claude.json` (its own servers and those it keeps for a
@@ -251,7 +253,7 @@ if that desktop app is up and running.
   you open it and offers **Restart agent**. Codex picks up changes to its own
   config on its next message.
 - Editing a server keeps its switch as it was. A blank value keeps the saved
-  one. If a list can't be used, **Reset MCP servers** signs an empty one.
+  one. If a list can't be used, **Reset MCP servers** saves an empty one.
 - A goose agent starts a new session when its MCP servers, their values or
   goose's own extensions change, since goose keeps a session's servers as it
   started them. A change to only a goose extension's working folder doesn't

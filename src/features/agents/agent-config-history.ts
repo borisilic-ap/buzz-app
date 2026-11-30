@@ -269,18 +269,19 @@ export function settingsDiff(before: string, after: string): FieldChange[] {
     .map((field) => ({ field, before: a[field], after: b[field] }));
 }
 
-/** Each signed MCP server as what it runs and the names of its values,
+/** Each MCP server as what it runs and the names of its values,
  * argv kept whole, and the harness's own servers turned off, so any change
  * to the list shows. A value never does: none is in the list. A new values
  * slot shows as its values being replaced. */
-function mcpFields(approval: unknown): Record<string, string> {
-  const content = (approval as { content?: unknown } | undefined)?.content;
-  const list = typeof content === "string" ? parse(content) : undefined;
-  const servers = list?.servers;
+function mcpFields(list: unknown): Record<string, string> {
+  const { servers, disabledInherited } = (list ?? {}) as Record<
+    string,
+    unknown
+  >;
   if (!Array.isArray(servers)) return {};
   const strings = (v: unknown) =>
     Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
-  const off = strings(list?.disabledInherited);
+  const off = strings(disabledInherited);
   return Object.fromEntries([
     ...servers.flatMap((s: Record<string, unknown>) =>
       typeof s?.name === "string"
@@ -324,6 +325,9 @@ const parse = (content: string) => {
 export type SettingsCheck = Readonly<{
   agentType: string;
   schema: SettingsSchema;
+  /** The agent's owner: a revert to another member's revision drops the MCP
+   * servers it carries, so the owner never signs them. */
+  owner?: string;
 }>;
 
 /** Why a revision isn't config this client could start, or undefined. A
@@ -390,11 +394,15 @@ export function revertTemplate(
   // isn't a setting to undo.
   const reverted = parse(content);
   if (expected.type === "buzz.agent.settings" && reverted) {
-    const { pluginNotes: _, ...rest } = reverted;
+    const { pluginNotes: _, mcpServers, ...rest } = reverted;
     // A deleted or unreadable head has none to keep: the target's stay.
     const current = restore ? undefined : parse(head.content);
     const notes = notesOf(current ?? reverted);
-    content = JSON.stringify(notes ? { ...rest, pluginNotes: notes } : rest);
+    content = JSON.stringify({
+      ...rest,
+      ...(target.pubkey === settings?.owner && { mcpServers }),
+      ...(notes && { pluginNotes: notes }),
+    });
   }
   const template = artifactTemplate({
     ...expected,
