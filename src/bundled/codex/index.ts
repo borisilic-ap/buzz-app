@@ -11,14 +11,9 @@ import { CodexLogoIcon } from "../../shared/design-system/icons";
 import { type Config, config, defaults, validWorkspace } from "./config";
 import { codexRun, TYPE_ID } from "./run";
 import { CodexRuntime } from "./runtime";
-import {
-  CodexSetup,
-  explainTurn,
-  managedReleases,
-  reviewHome,
-  withScript,
-} from "./setup";
+import { CodexSetup, explainTurn, managedReleases, reviewHome } from "./setup";
 import { CodexProvider, createTabs } from "./tabs";
+import { codexLauncher } from "./launcher";
 import { readUsage } from "./usage";
 import { reviewModel } from "./security-review";
 import {
@@ -38,10 +33,9 @@ const unavailable = <T>(read: Promise<T> | undefined) =>
   read ?? Promise.reject(new Error("Codex transcripts are desktop only"));
 
 export const apply: PluginModule["apply"] = (ctx) => {
-  // Only the desktop app can start `codex`, and setup and file uploads run
-  // `bash` and `base64`, which stock Windows lacks; no unusable type elsewhere.
-  if (!isTauri() || !/Mac|Linux/i.test(navigator.platform)) return;
-  const spawn = ctx.host.spawn && withScript(ctx.host.spawn.bind(ctx.host));
+  // Only the desktop app can start `codex`; no unusable type elsewhere.
+  if (!isTauri()) return;
+  const spawn = codexLauncher(ctx.host)?.spawn;
   const readFile = ctx.host.readFile?.bind(ctx.host);
   const releases =
     ctx.host.platform &&

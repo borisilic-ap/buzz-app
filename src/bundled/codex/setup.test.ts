@@ -3,7 +3,6 @@ import type {
   HostProcess,
   HostProcessOptions,
 } from "../../features/host/service";
-import script from "./codex.sh?raw";
 import type { Spawn, Wire } from "./rpc";
 import {
   type Releases,
@@ -12,7 +11,6 @@ import {
   CodexSetup,
   explainTurn,
   reviewHome,
-  withScript,
 } from "./setup";
 import manifest from "./manifest.json";
 
@@ -248,7 +246,7 @@ function releases(
   };
   const spawn = async (id: string, options: HostProcessOptions = {}) => {
     const args = options.args ?? [];
-    const version = options.env?.BUZZ_CODEX_VERSION ?? state.current;
+    const version = options.version ?? state.current;
     if (id === "app-server") {
       const server = Object.assign(
         appServer(version === broken ? 0 : 1, options),
@@ -369,19 +367,6 @@ it("waits for a Codex agent before the first download", async () => {
   expect(requests).toEqual([]);
   await setup.update(true);
   expect(requests).toHaveLength(1);
-});
-
-it("starts Codex, its app server and sign-in as steps of codex.sh", async () => {
-  const { spawn, calls } = scripted({});
-  const run = withScript(spawn);
-  await run("codex", { args: ["--version"] });
-  await run("app-server");
-  await run("login");
-  expect(calls).toEqual([
-    { id: "codex-sh", args: [script, "codex.sh", "run", "--version"] },
-    { id: "codex-sh", args: [script, "codex.sh", "run", "app-server"] },
-    { id: "codex-sh", args: [script, "codex.sh", "login"] },
-  ]);
 });
 
 it("looks up Buzz's homes, and refuses a step that prints no home", async () => {

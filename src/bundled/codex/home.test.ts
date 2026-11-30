@@ -50,6 +50,9 @@ function fakeFiles() {
       return true;
     },
     remove: async (path) => {
+      store.delete(path);
+    },
+    deletePrivate: async (path) => {
       for (const key of [...store.keys()])
         if (key === path || key.startsWith(`${path}/`)) store.delete(key);
     },
@@ -57,13 +60,6 @@ function fakeFiles() {
       [...store.keys()]
         .filter((p) => p.startsWith(`${dir}/`) && p.endsWith(suffix))
         .map((path) => ({ path })),
-    entries: async (dir) => [
-      ...new Set(
-        [...store.keys()]
-          .filter((p) => p.startsWith(`${dir}/`))
-          .map((p) => p.slice(dir.length + 1).split("/")[0] ?? ""),
-      ),
-    ],
   };
   return { files, store, put, text, tick: () => ++clock };
 }
@@ -231,7 +227,6 @@ describe("signIn", () => {
       calls,
       host: {
         files: fs.files,
-        data: "/data",
         privateFolder: async (name: string) => `/data/${name}`,
         lock: async () => {
           held = true;
@@ -243,7 +238,7 @@ describe("signIn", () => {
         },
         login: async (home: string) => {
           calls.push(
-            `login ${home.startsWith("/data/codex-login-") ? "temp" : home} held=${held}`,
+            `login ${home === "/data/codex-login" ? "temp" : home} held=${held}`,
           );
           expect(fs.store.has(`${home}/auth.json`)).toBe(false);
           if (write === undefined) return false;
@@ -258,13 +253,13 @@ describe("signIn", () => {
     const fs = fakeFiles();
     fs.put(`${SHARED}/config.toml`, "model = 'x'\n");
     fs.put(theirs, "old");
-    fs.put("/data/codex-login-stale/auth.json", "leftover");
+    fs.put("/data/codex-login/auth.json", "leftover");
     const { host: h, calls } = host(fs, "new");
     expect(await signIn(h, HOME, SHARED)).toBe(true);
     expect(calls).toEqual(["lock", "login temp held=true", "unlock"]);
     expect(fs.text(theirs)).toBe("new");
     expect(fs.text(ours)).toBe("new");
-    expect([...fs.store.keys()].some((p) => p.includes("codex-login-"))).toBe(
+    expect([...fs.store.keys()].some((p) => p.includes("codex-login"))).toBe(
       false,
     );
   });

@@ -52,9 +52,13 @@ lock them:
 
 - macOS: `~/Library/Application Support/Buzz/codex-home`
 - Linux: `${XDG_DATA_HOME:-$HOME/.local/share}/buzz/codex-home`
+- Windows: `%LOCALAPPDATA%\Buzz\codex-home`
 
-[`codex.sh`](codex.sh) links `config.toml`, `auth.json`, `AGENTS.md`, `rules` and
-`skills` from the shared home (`CODEX_HOME`, default `~/.codex`). It also keeps
+[`launcher.ts`](launcher.ts) links `config.toml`, `auth.json`, `AGENTS.md`, `rules` and
+`skills` from the shared home (`CODEX_HOME`, default `~/.codex`). Windows links
+only folders, so there `config.toml` and `AGENTS.md` are copied in when the shared
+ones are newer, and `auth.json` is copied both ways: a sign-in Codex refreshed in
+Buzz's home goes back to the shared one unless that one is newer. It also keeps
 SQLite storage in Buzz's home. Files conflicting with those links stop setup.
 Older conversations continue from a copy of the original rollout, leaving the
 original untouched; a missing rollout starts a new thread.
@@ -109,14 +113,12 @@ Mentions wait for installation; a failed first download is retried on the next m
 
 ```sh
 bin/pnpm exec vitest run src/bundled/codex
-bin/node src/bundled/codex/isolation-live.mjs
 bin/node src/bundled/codex/resume-live.mjs
 bin/node src/bundled/codex/live.mjs
 ```
 
-The isolation check uses disposable homes, synthetic sign-in and a loopback model;
-it makes no external model or relay requests. The resume check works the same
-way and prints which developer instructions a resumed thread runs on: with
+The resume check uses disposable homes, synthetic sign-in and a loopback model;
+it makes no external model or relay requests. It prints which developer instructions a resumed thread runs on: with
 Codex 0.169.0, always the ones the thread started with. So Buzz sends a
 resumed thread its current instructions and changed base sections with each
 turn. The opt-in live check uses the

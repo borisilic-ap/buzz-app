@@ -27,26 +27,16 @@
         ]
       },
       {
-        "id": "workspace",
-        "program": "pwd"
-      },
-      {
-        "id": "codex-sh",
-        "agentEnv": true,
-        "program": "bash",
-        "args": ["-c"]
-      },
-      {
         "id": "codex",
         "program": "codex",
         "agentEnv": true,
-        "managed": { "dir": "codex", "entry": "bin/codex" }
-      },
-      {
-        "id": "read",
-        "program": "base64",
-        "args": ["-i"]
+        "managed": {
+          "dir": "codex",
+          "entry": "bin/codex",
+          "envFolders": ["CODEX_HOME"]
+        }
       }
-    ]
+    ],
+    "fileWrites": true
   }
 }

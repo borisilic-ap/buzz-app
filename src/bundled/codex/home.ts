@@ -29,16 +29,17 @@ export type HomeFiles = Readonly<{
       ensureTrailingNewline?: boolean;
     }>,
   ): Promise<boolean>;
-  /** Removes a file or folder; a missing one is not an error. */
+  /** Removes a file; a missing one is not an error. */
   remove(path: string): Promise<void>;
+  /** Deletes a private folder, or anything in one; a link goes, never what
+   * it names. */
+  deletePrivate(path: string): Promise<void>;
   /** Files under `dir`, at any depth, whose names end in `suffix`; links are
    * not followed. */
   listFiles(
     dir: string,
     options: Readonly<{ suffix: string }>,
   ): Promise<readonly Readonly<{ path: string }>[]>;
-  /** Names of the entries directly in `dir`. */
-  entries(dir: string): Promise<readonly string[]>;
 }>;
 
 /** `base` and `parts`, joined with the separator `base` uses. */
@@ -172,8 +173,6 @@ export async function usesKeyring(
 
 export type SignInHost = Readonly<{
   files: HomeFiles;
-  /** Buzz's data folder, where the temporary sign-in home is made. */
-  data: string;
   /** Makes Buzz's private folder `name` beside its data. */
   privateFolder(name: string): Promise<string>;
   /** Takes `codex-home.lock`; resolves to its release. */
@@ -183,7 +182,8 @@ export type SignInHost = Readonly<{
   login(home: string): Promise<boolean>;
 }>;
 
-const LOGIN_PREFIX = "codex-login-";
+/** The private folder a Windows sign-in is made in. */
+const LOGIN_HOME = "codex-login";
 
 /**
  * Windows `login`. With the keyring, Codex signs in under Buzz's own home.
@@ -201,12 +201,9 @@ export async function signIn(
   if (await usesKeyring(files, shared)) return host.login(home);
   const unlock = await host.lock();
   try {
-    for (const name of await files.entries(host.data)) {
-      if (name.startsWith(LOGIN_PREFIX))
-        await files.remove(join(host.data, name));
-    }
-    const tag = crypto.randomUUID().replaceAll("-", "");
-    const temp = await host.privateFolder(`${LOGIN_PREFIX}${tag}`);
+    // Anything a crashed sign-in left goes first.
+    await files.deletePrivate(await host.privateFolder(LOGIN_HOME));
+    const temp = await host.privateFolder(LOGIN_HOME);
     try {
       const config = join(shared, "config.toml");
       if (await files.stat(config))
@@ -219,7 +216,7 @@ export async function signIn(
       await syncSignIn(files, home, shared);
       return true;
     } finally {
-      await files.remove(temp);
+      await files.deletePrivate(temp);
     }
   } finally {
     await unlock();

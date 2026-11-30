@@ -9,7 +9,6 @@ import type {
   HostRequest,
   HostResponse,
 } from "../../features/host/service";
-import script from "./codex.sh?raw";
 import { AppServer, listModels, needsSignIn, type Spawn } from "./rpc";
 
 export type CodexStatus =
@@ -42,7 +41,7 @@ export type Releases = Readonly<{
 }>;
 
 /** `releases` over the host's managed copies of the `codex` process, with
- * `codex.sh`'s lock, so older Buzz builds and this one switch one at a time. */
+ * the lock `codex.sh` took, so older Buzz builds and this one switch one at a time. */
 export const managedReleases = (
   platform: () => Promise<Readonly<{ os: string; arch: string }>>,
   managed: HostManaged,
@@ -52,31 +51,6 @@ export const managedReleases = (
     managed.install("codex", { version, url, sha256, archive: "tar.gz" }),
   use: (version) => managed.use("codex", version, { keep: [], lock: ".lock" }),
 });
-
-/** The `codex.sh` step, and its first arguments, behind each process the
- * plugin starts by name. */
-const STEPS: Readonly<Record<string, readonly string[]>> = {
-  codex: ["run"],
-  "app-server": ["run", "app-server"],
-  adopt: ["adopt"],
-  home: ["home"],
-  login: ["login"],
-  review: ["review"],
-};
-/** Starts `codex`, `app-server`, `adopt`, `home`,
- * `login` and `review` as steps of `codex.sh`, which the manifest grants as `bash -c`; other
- * processes start as declared. */
-export const withScript =
-  (spawn: Spawn): Spawn =>
-  (id, options) => {
-    const step = STEPS[id];
-    return step
-      ? spawn("codex-sh", {
-          ...options,
-          args: [script, "codex.sh", ...step, ...(options?.args ?? [])],
-        })
-      : spawn(id, options);
-  };
 
 /** Runs a short process and returns its exit code and output. */
 async function collect(spawn: Spawn, id: string, args: readonly string[]) {
@@ -100,7 +74,7 @@ async function collect(spawn: Spawn, id: string, args: readonly string[]) {
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
-/** The `count` lines a `codex.sh` step prints, which must succeed. */
+/** The `count` lines a step prints, which must succeed. */
 async function printed(spawn: Spawn, id: string, count: number) {
   const { code, stdout, stderr } = await collect(spawn, id, []);
   const lines = stdout.trim().split("\n");
@@ -110,7 +84,7 @@ async function printed(spawn: Spawn, id: string, count: number) {
 }
 
 const homes = new WeakMap<Spawn, Promise<string>>();
-/** Buzz's Codex home, where protected agents run as `codex.sh run` does. Only
+/** Buzz's Codex home, where protected agents run as Codex's own launch does. Only
  * a success is kept: a failure is looked up again. */
 export function buzzHome(spawn: Spawn) {
   const known = homes.get(spawn);
@@ -145,6 +119,7 @@ export async function checkCodex(spawn: Spawn): Promise<CodexStatus> {
     // `codex-cli 0.162.1`
     version = result.stdout.trim().split(/\s/)[1] ?? "";
   } catch (error) {
+    if (/not.installed/i.test(message(error))) return { state: "missing" };
     return { state: "error", message: message(error) };
   }
   try {
@@ -202,10 +177,7 @@ export function explainTurn(notice: string, settings: string) {
 const pinned =
   (spawn: Spawn, version: string): Spawn =>
   (id, options) =>
-    spawn(id, {
-      ...options,
-      env: { ...options?.env, BUZZ_CODEX_VERSION: version },
-    });
+    spawn(id, { ...options, version });
 
 /** A downloaded release must start and answer the protocol Buzz drives it
  * with, listing its models without a turn, before any session uses it. */
