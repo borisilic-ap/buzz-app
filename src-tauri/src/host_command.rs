@@ -86,10 +86,6 @@ pub(crate) mod windows_job {
             })
         }
 
-        pub(super) fn spawn(&self, command: &mut Command) -> std::io::Result<Child> {
-            self.spawn_with_check(command, 0, |_, _| {})
-        }
-
         pub(crate) fn spawn_hidden(&self, command: &mut Command) -> std::io::Result<Child> {
             self.spawn_with_check(command, CREATE_NO_WINDOW, |_, _| {})
         }
@@ -624,7 +620,7 @@ async fn run_output_with_input(
     #[cfg(windows)]
     let _job = windows_job::WindowsJob::new()?;
     #[cfg(windows)]
-    let mut child = _job.spawn(&mut command).ok()?;
+    let mut child = _job.spawn_hidden(&mut command).ok()?;
     #[cfg(not(windows))]
     let mut child = command.spawn().ok()?;
     #[cfg(unix)]
