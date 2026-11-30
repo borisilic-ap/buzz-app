@@ -110,10 +110,10 @@ export function AgentDelete({
         title={`Delete ${agent.name}?`}
         description={
           agent.place === "hosted"
-            ? "Its provider deletes it and its key, then it leaves every channel and is archived so it no longer appears in member lists or mention suggestions. It can't be undone."
+            ? `Permanently deletes ${agent.name} and removes it from all channels. This can't be undone.`
             : several
-              ? "It stops in every community it's in. In each one it leaves every channel and is archived so it no longer appears in member lists or mention suggestions, then its key is deleted from this device. It can't be undone."
-              : "It stops, leaves every channel and is archived so it no longer appears in member lists or mention suggestions, then its key is deleted from this device. It can't be undone."
+              ? `Stops ${agent.name}, removes it from every community below and all their channels, and deletes it from this device. This can't be undone.`
+              : `Stops ${agent.name}, removes it from all channels, and deletes it from this device. This can't be undone.`
         }
         preventClose={removing}
         actions={
@@ -175,8 +175,8 @@ export function AgentDelete({
             ) : null}
             {unreachable.length > 0 && (
               <p className="m-0 text-body-sm text-secondary">
-                Forget deletes it from this device without reaching that
-                community, so it may stay in its channels there.
+                Forget removes it from this device without updating that
+                community, so it may still appear in channels there.
               </p>
             )}
             {forgot &&
@@ -184,7 +184,7 @@ export function AgentDelete({
               // A Delete marks every membership; a Remove only its own.
               memberships.every((membership) => membership.deleting) && (
                 <p className="m-0 text-body-sm text-secondary">
-                  Delete again to finish here.
+                  Try deleting again to finish.
                 </p>
               )}
             {!several && unreachable[0] && (

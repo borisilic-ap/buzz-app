@@ -3799,7 +3799,7 @@ it.each([
     );
     expect(agents.forget).toHaveBeenCalledWith(away);
     expect(agents.remove).not.toHaveBeenCalled();
-    expect(!!within(dialog).queryByText("Delete again to finish here.")).toBe(
+    expect(!!within(dialog).queryByText("Try deleting again to finish.")).toBe(
       again,
     );
   },

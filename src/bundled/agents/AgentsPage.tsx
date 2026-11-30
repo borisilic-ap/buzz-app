@@ -1713,7 +1713,7 @@ function AgentPeek({
       ) : (
         <>
           <p className="m-0 text-body-sm text-secondary">
-            Its provider made it, but its setup did not finish.
+            This agent was created, but setup didn&apos;t finish.
           </p>
           <Button
             variant="primary"
