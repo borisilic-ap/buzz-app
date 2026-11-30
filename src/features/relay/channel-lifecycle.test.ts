@@ -51,7 +51,7 @@ function deferred<T>() {
 }
 /** How the shared reader rejects a job it retired or whose consumer aborted. */
 const cancelled = () => new DOMException("Relay read cancelled", "AbortError");
-function harness(role = "owner", type = "stream", owners = 1) {
+function harness(role = "owner", type = "stream", owners = 1, joined = true) {
   let timestamp = 100;
   const record = (kind: number, tags: string[][], content = "") =>
     finalizeEvent({ kind, tags, content, created_at: timestamp++ }, relayKey);
@@ -142,7 +142,8 @@ function harness(role = "owner", type = "stream", owners = 1) {
     writer: { sign, publish },
     viewer,
     relayAuthor,
-    canAccess: () => active,
+    canAccess: () => active && joined,
+    canRead: () => active,
     removed,
     acceptDiscovery,
   });
@@ -2325,8 +2326,8 @@ describe("auto-join switch", () => {
 });
 
 describe("official switch", () => {
-  function channel(tags: string[][], type = "forum") {
-    const h = harness("member", type);
+  function channel(tags: string[][], type = "forum", joined = true) {
+    const h = harness("member", type, 1, joined);
     const designation = [
       ["L", "buzz.community"],
       ["l", "official", "buzz.community"],
@@ -2364,6 +2365,49 @@ describe("official switch", () => {
       ]);
       expect(h.acceptDiscovery).toHaveBeenCalledOnce();
     } finally {
+      h.owner.dispose();
+    }
+  });
+
+  it("lets an unjoined viewer of a public preview turn it on and off, and nothing else", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+    const h = channel([["public"]], "stream", false);
+    try {
+      for (const [action, value] of [
+        ["official-on", "true"],
+        ["official-off", "false"],
+      ] as const) {
+        await h.owner.capability.run(action, id);
+        expect(h.sign.mock.lastCall?.[0]).toMatchObject({
+          kind: 9002,
+          tags: [
+            ["h", id],
+            ["official", value],
+          ],
+        });
+        // Confirmed from the relay-signed readback, namespace included.
+        const readback = h.acceptDiscovery.mock.lastCall?.[0]?.[0];
+        expect(
+          readback?.tags.some(
+            ([key, label, namespace]: string[]) =>
+              key === "l" &&
+              label === "official" &&
+              namespace === "buzz.community",
+          ),
+        ).toBe(action === "official-on");
+      }
+      // Only the two flag edits: no join, leave or other membership change.
+      expect(h.publish.mock.calls.map(([event]) => event.kind)).toEqual([
+        9002, 9002,
+      ]);
+      for (const [filters] of h.read.mock.calls)
+        expect(filters.map((filter) => filter.kinds)).toEqual([[39000]]);
+      // Membership-gated flags still need participation.
+      await expect(h.owner.capability.run("auto-join-on", id)).rejects.toThrow(
+        "Channel access unavailable",
+      );
+    } finally {
+      clock.mockRestore();
       h.owner.dispose();
     }
   });

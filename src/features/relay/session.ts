@@ -1287,6 +1287,7 @@ export function createRelaySession(
     viewer: transport?.viewer ?? "",
     relayAuthor: transport?.relayAuthor ?? "",
     canAccess: (id) => !closed && channels.canParticipate(id),
+    canRead: (id) => !closed && channels.canAccess(id),
     acceptDiscovery: (events) => channels.acceptDiscovery(events),
     removed: (id) => {
       channels.denyChannel(id, new Error("Channel is no longer available"));

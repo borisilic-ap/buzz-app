@@ -517,12 +517,13 @@ it.each<[string, ChannelSummary, Role | undefined, boolean, boolean]>([
     false,
     false,
   ],
+  // Its Official row still reads the role.
   [
     "a read-only preview",
     { ...publicStream, readOnly: true },
     "owner",
     false,
-    false,
+    true,
   ],
   [
     "a cached channel",
@@ -614,6 +615,33 @@ it.each<[string, Role | undefined, string[], boolean]>([
     expect(officialSwitch()).toBeChecked();
   },
 );
+
+it("offers a maintainer the official switch on a public channel they haven't joined", async () => {
+  const user = userEvent.setup();
+  const capability = lifecycle();
+  const preview: ChannelSummary = {
+    ...publicStream,
+    readOnly: true,
+    viewerMembership: { pubkey: "viewer", joined: false },
+  };
+  render(
+    autoJoinPanel(
+      preview,
+      "member",
+      capability,
+      membership("member", ["maintainer"]),
+    ),
+  );
+  noAutoJoinSwitch();
+  const control = officialSwitch();
+  assert(control);
+  await user.click(control);
+  expect(capability.run).toHaveBeenCalledExactlyOnceWith(
+    "official-on",
+    preview.id,
+    expect.any(AbortSignal),
+  );
+});
 
 it("hides the switch without a membership owner and reflects the signed flag", () => {
   const { rerender } = render(

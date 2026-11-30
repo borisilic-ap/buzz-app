@@ -76,6 +76,7 @@ export function createChannelLifecycle({
   viewer,
   relayAuthor,
   canAccess,
+  canRead = canAccess,
   acceptDiscovery,
   removed,
   deleted,
@@ -85,6 +86,8 @@ export function createChannelLifecycle({
   viewer: string;
   relayAuthor: string;
   canAccess(id: string): boolean;
+  /** Read access, which a public preview has without membership. */
+  canRead?: (id: string) => boolean;
   acceptDiscovery(events: readonly RelayEvent[]): void;
   removed(id: string): void;
   deleted?: (id: string) => void;
@@ -118,9 +121,9 @@ export function createChannelLifecycle({
     snapshot = Object.freeze(next);
     for (const listener of listeners) listener();
   };
-  function assertAccess(id: string) {
+  function assertAccess(id: string, read = false) {
     if (closed) throw new DOMException("Relay session closed", "AbortError");
-    if (!canAccess(id))
+    if (!(read ? canRead(id) : canAccess(id)))
       throw new Error("Channel access unavailable; refresh membership");
   }
   /** The channel an operation concerns, if any, and the caller's own signal.
@@ -467,10 +470,13 @@ export function createChannelLifecycle({
           // own records cannot show. Check what signed metadata can: an
           // active public channel of a type the flag applies to.
           const flag = communityFlagCommand(action);
+          // Official needs a community role, not membership: reading the
+          // channel's public metadata is enough to send it.
+          const readOnly = flag?.flag === "official";
           const flaggable = async () => {
-            assertAccess(id);
+            assertAccess(id, readOnly);
             const metadata = await read([39000], id, signal);
-            assertAccess(id);
+            assertAccess(id, readOnly);
             const channel = lifecycleRecord(metadata, 39000, id, relayAuthor);
             const type = channel && channelTypeTag(channel);
             if (

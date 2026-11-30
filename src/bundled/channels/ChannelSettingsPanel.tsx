@@ -231,16 +231,12 @@ export function ChannelSettingsPanel({
                       }
                     />
                   )}
-                {editable &&
-                  channel.visibility === "public" &&
+                {channel.visibility === "public" &&
                   lifecycle &&
                   membership &&
                   (["auto-join", "official"] as const)
-                    .filter(
-                      (flag) =>
-                        channel.channelType === "stream" ||
-                        (flag === "official" &&
-                          channel.channelType === "forum"),
+                    .filter((flag) =>
+                      communityFlags[flag].eligible(channel, !!editable),
                     )
                     .map((flag) => (
                       <CommunityFlagSetting
@@ -316,6 +312,9 @@ const communityFlags: Record<
     refusal: string;
     set(channel: ChannelSummary): boolean;
     may(self: Member | undefined): boolean;
+    /** Whether the row belongs on this public channel; `editable` is a
+     * joined, writable, unarchived stream or forum. */
+    eligible(channel: ChannelSummary, editable: boolean): boolean;
   }
 > = {
   "auto-join": {
@@ -325,6 +324,8 @@ const communityFlags: Record<
     refusal: "Only community owners and admins can change this.",
     set: (channel) => !!channel.autoJoin,
     may: (self) => managesCommunity(self?.role),
+    eligible: (channel, editable) =>
+      editable && channel.channelType === "stream",
   },
   official: {
     label: "Official channel",
@@ -334,6 +335,12 @@ const communityFlags: Record<
       "Only community maintainers, admins and the owner can change this.",
     set: (channel) => !!channel.official,
     may: maintainsCommunity,
+    // A community role, not membership: a maintainer may designate a
+    // public channel from its read-only preview.
+    eligible: (channel) =>
+      (channel.channelType === "stream" || channel.channelType === "forum") &&
+      !channel.cached &&
+      !channel.archived,
   },
 };
 
