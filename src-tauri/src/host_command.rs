@@ -508,7 +508,22 @@ pub(crate) fn resolve_program(program: &str, effective_path: &OsStr) -> PathBuf 
             return executable;
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    // A bare name runs the first PATH match with one of the usual program
+    // extensions. Batch files are safe to run: std refuses arguments cmd.exe
+    // would reinterpret.
+    #[cfg(windows)]
+    if Path::new(program).extension().is_none() && !program.contains(['/', '\\']) {
+        if let Some(executable) = std::env::split_paths(effective_path)
+            .flat_map(|dir| {
+                ["exe", "com", "cmd", "bat"]
+                    .map(|extension| dir.join(program).with_extension(extension))
+            })
+            .find(|path| std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()))
+        {
+            return executable;
+        }
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = effective_path;
     PathBuf::from(program)
 }
