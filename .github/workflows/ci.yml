@@ -199,8 +199,37 @@ jobs:
       - name: All Node integration tests
         run: ./bin/node --test tests/integration/*.test.mjs
 
+  # Whether a pull request changes what Windows builds natively: the host,
+  # its plugin manifests, or the Claude plugin that runs on it.
+  windows-changes:
+    if: github.event_name == 'pull_request'
+    name: Windows native changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.diff.outputs.native }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if git diff --name-only "$BASE...$HEAD" | grep -qE '^(src-tauri|crates/plugin-manager|src/bundled/claude-code)/'; then
+            echo native=true >> "$GITHUB_OUTPUT"
+          else
+            echo native=false >> "$GITHUB_OUTPUT"
+          fi
+
   windows-native:
-    if: github.event_name == 'workflow_dispatch'
+    needs: [windows-changes]
+    # Manual dispatch, and pull requests that change native Windows code.
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      needs.windows-changes.outputs.native == 'true')
     name: Windows native validation
     runs-on: windows-2025
     timeout-minutes: 20
@@ -223,9 +252,9 @@ jobs:
           key: windows-native
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Native lint including Windows backend
-        run: cargo clippy -p Buzz -p buzz-agent-controller -p buzz-credential-store -p buzz-mesh-compute --locked --all-targets -- -D warnings
+        run: cargo clippy -p Buzz -p buzzodz-plugins -p buzz-agent-controller -p buzz-credential-store -p buzz-mesh-compute --locked --all-targets -- -D warnings
       - name: All native package tests
-        run: cargo test -p Buzz -p buzz-agent-controller -p buzz-credential-store -p buzz-mesh-compute --locked --no-fail-fast
+        run: cargo test -p Buzz -p buzzodz-plugins -p buzz-agent-controller -p buzz-credential-store -p buzz-mesh-compute --locked --no-fail-fast
 
   measurements:
     if: github.event_name != 'workflow_dispatch'
