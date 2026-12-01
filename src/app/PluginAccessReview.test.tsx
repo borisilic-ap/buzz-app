@@ -28,26 +28,8 @@ const manifest = (files: boolean): PluginManifest => ({
 
 it("discloses native file access in the shared installed/import review", async () => {
   render(<PluginAccessReview manifest={manifest(true)} />);
-  fireEvent.click(screen.getByRole("button", { name: /Read your files/ }));
-  await waitFor(() =>
-    expect(
-      screen.getByText(
-        /Reads files and resolves folders with your account’s full access/,
-      ),
-    ).toBeVisible(),
-  );
-});
-
-it("discloses file writes as their own permission", async () => {
-  render(
-    <PluginAccessReview
-      manifest={{ ...manifest(true), host: { files: true, fileWrites: true } }}
-      previousManifest={manifest(true)}
-    />,
-  );
-  const added = screen.getByRole("region", { name: "Added declarations" });
   fireEvent.click(
-    within(added).getByRole("button", { name: /Change your files/ }),
+    screen.getByRole("button", { name: /Read and change your files/ }),
   );
   await waitFor(() =>
     expect(
@@ -71,7 +53,7 @@ it.each([
     expect(
       within(
         screen.getByRole("region", { name: `${change} declarations` }),
-      ).getByRole("button", { name: /Read your files/ }),
+      ).getByRole("button", { name: /Read and change your files/ }),
     ).toBeVisible();
   },
 );
@@ -84,7 +66,9 @@ it("keeps unchanged native file access in the unchanged view", () => {
     />,
   );
   expect(screen.getByText("No declared access changes")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /Read your files/ })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /Read and change your files/ }),
+  ).toBeNull();
   expect(
     screen.getByRole("button", { name: "View unchanged declarations" }),
   ).toBeVisible();
@@ -95,7 +79,9 @@ it("keeps unchanged native file access in the unchanged view", () => {
       unchangedOnly
     />,
   );
-  expect(screen.getByRole("button", { name: /Read your files/ })).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: /Read and change your files/ }),
+  ).toBeVisible();
 });
 
 it.each([
@@ -216,7 +202,9 @@ const managed = (managedFiles: boolean): PluginManifest => ({
 });
 it("discloses managed save limits and retention without implying file-reading authority", async () => {
   render(<PluginAccessReview manifest={managed(true)} />);
-  expect(screen.queryByRole("button", { name: /Read your files/ })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /Read and change your files/ }),
+  ).toBeNull();
   fireEvent.click(
     screen.getByRole("button", { name: /Save temporary plugin files/ }),
   );
@@ -279,7 +267,9 @@ const publicImages = (granted: boolean): PluginManifest => ({
 });
 it("discloses public image reads, their limits and that sites see the IP address", async () => {
   render(<PluginAccessReview manifest={publicImages(true)} />);
-  expect(screen.queryByRole("button", { name: /Read your files/ })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /Read and change your files/ }),
+  ).toBeNull();
   fireEvent.click(
     screen.getByRole("button", {
       name: /Contact any public website for images/,

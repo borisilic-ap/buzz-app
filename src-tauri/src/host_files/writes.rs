@@ -13,10 +13,10 @@ use std::path::{Component, Path, PathBuf};
 /// The largest file a plugin writes or copies, as for reads.
 const MAX_BYTES: u64 = super::MAX_READ_BYTES;
 
-/// Whether `grants` let a plugin write files. The one place the permission
-/// is decided.
+/// Whether `grants` let a plugin write files: `host.files`, which also reads
+/// them. The one place the permission is decided.
 pub(crate) fn writes_granted(grants: &HostGrants) -> bool {
-    grants.file_writes
+    grants.files
 }
 
 async fn granted(
@@ -28,7 +28,7 @@ async fn granted(
     if writes_granted(&grants) {
         Ok(())
     } else {
-        Err("File writes are not declared".into())
+        Err("Files are not declared".into())
     }
 }
 

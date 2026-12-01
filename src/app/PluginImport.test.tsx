@@ -450,7 +450,7 @@ it("shows exact declared access and changes before an enabled update", async () 
   expect(screen.getByText(/^Start example-worker/)).toBeVisible();
   expect(screen.getByText(/^Provide tools to local agents/)).toBeVisible();
   expect(
-    screen.getByRole("button", { name: /^Read your files/ }),
+    screen.getByRole("button", { name: /^Read and change your files/ }),
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: /^Computer access/ })).toBeNull();
   expect(screen.getByRole("note")).toHaveTextContent(
@@ -473,10 +473,14 @@ it("shows exact declared access and changes before an enabled update", async () 
     "prominent",
   );
   fireEvent.click(screen.getByRole("button", { name: /^Run example-cli/ }));
-  fireEvent.click(screen.getByRole("button", { name: /^Read your files/ }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Read and change your files/ }),
+  );
   expect(
     screen.getByRole("region", { name: "Files details" }),
-  ).toHaveTextContent(/Files: \(added\).*Reads files and resolves folders/);
+  ).toHaveTextContent(
+    /Files: \(added\).*Reads, writes, copies, links and removes files/,
+  );
   fireEvent.click(
     screen.getByRole("button", {
       name: /^Connect to https:\/\/api.example.com/,

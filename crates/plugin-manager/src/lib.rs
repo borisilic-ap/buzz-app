@@ -103,17 +103,14 @@ pub struct HostGrants {
     /// runs, answering their messages itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mcp: bool,
-    /// The plugin may read files and resolve directories with the user's own
-    /// access, without starting a program for it.
+    /// The plugin may read, write, copy, link and remove files and resolve
+    /// directories with the user's own access, without starting a program for
+    /// it. Writes never go through a link.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub files: bool,
     /// Pathless temporary saves in host-selected private storage; no read access.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub managed_files: bool,
-    /// The plugin may write, copy, link and remove files with the user's own
-    /// access, never through a link.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub file_writes: bool,
     /// `requestBytes` may also read raster images from any public HTTPS
     /// address, one hop at a time, with no cookies; never pages.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -197,10 +194,6 @@ pub struct ManagedCopy {
     /// environment the program would start with.
     #[serde(default, rename = "envPresence", skip_serializing_if = "Vec::is_empty")]
     pub env_presence: Vec<String>,
-    /// Variables naming a folder, such as a home the program keeps its state
-    /// in, whose value the plugin may read when it is an absolute path.
-    #[serde(default, rename = "envFolders", skip_serializing_if = "Vec::is_empty")]
-    pub env_folders: Vec<String>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -269,17 +262,13 @@ fn valid_managed(managed: &ManagedCopy) -> bool {
             let parts: Vec<_> = entry.split('/').collect();
             parts.len() <= 4 && parts.into_iter().all(segment)
         })
-        && managed.env_presence.len() + managed.env_folders.len() <= 16
-        && managed
-            .env_presence
-            .iter()
-            .chain(&managed.env_folders)
-            .all(|name| {
-                (1..=64).contains(&name.len())
-                    && name.bytes().all(|byte| {
-                        byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_'
-                    })
-            })
+        && managed.env_presence.len() <= 16
+        && managed.env_presence.iter().all(|name| {
+            (1..=64).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+        })
 }
 fn valid_program(program: &str, args: &[String]) -> bool {
     !program.is_empty()

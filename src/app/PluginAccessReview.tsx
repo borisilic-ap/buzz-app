@@ -270,35 +270,17 @@ function hostDeclarations(
           {
             key: "files",
             signature:
-              "Files: read any file and resolve folders · full user access",
+              "Files: read, change and remove any file · full user access",
             title: "Files:",
-            label: "Read your files",
-            hint: "Can read any file your account can, and create folders it resolves.",
+            label: "Read and change your files",
+            hint: "Can read, write, copy, link and remove any file your account can, never through a link.",
             icon: FolderOpenIcon,
             details: (
               <p className="m-0">
-                Reads files and resolves folders with your account’s full
-                access.
-              </p>
-            ),
-          },
-        ]
-      : []),
-    ...(manifest.host?.fileWrites
-      ? [
-          {
-            key: "fileWrites",
-            signature:
-              "File writes: write, copy, link and remove files · full user access",
-            title: "File writes:",
-            label: "Change your files",
-            hint: "Can write, copy, link and remove any file your account can, never through a link.",
-            icon: FolderOpenIcon,
-            details: (
-              <p className="m-0">
-                Writes, copies, links and removes files with your account’s full
-                access. It refuses a link at the file or at any folder above it,
-                and deletes folders only inside Buzz’s private ones.
+                Reads, writes, copies, links and removes files and resolves
+                folders with your account’s full access. It refuses a link at
+                the file or at any folder above it, and deletes folders only
+                inside Buzz’s private ones.
               </p>
             ),
           },

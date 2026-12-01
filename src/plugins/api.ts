@@ -71,14 +71,13 @@ export type PluginManifest = Readonly<{
     /** The plugin may serve MCP with `host.serveMcp`, including tools for
      * commands bound to an Attention source run. */
     mcp?: boolean;
-    /** The plugin may read files with `host.readFile` and resolve directories
-     * with `host.resolveDirectory`, with the user's own access. */
-    files?: boolean;
-    /** The plugin may write, copy, link and remove files with
+    /** The plugin may read files with `host.readFile`, resolve directories
+     * with `host.resolveDirectory`, read a process's folder variable with
+     * `host.envFolder`, and write, copy, link and remove files with
      * `host.writeFile`, `host.copyFile`, `host.link`, `host.removeFile` and
-     * `host.deletePrivate`, with the user's own access. None of them follows
-     * a link. */
-    fileWrites?: boolean;
+     * `host.deletePrivate`, with the user's own access. No write follows a
+     * link. */
+    files?: boolean;
     /** Pathless temporary saves in host-selected private storage; no read access. */
     managedFiles?: boolean;
     /** `host.requestBytes` may also read raster images from any public HTTPS

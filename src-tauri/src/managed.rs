@@ -751,7 +751,6 @@ mod tests {
             dir: "agent".into(),
             entry: entry.map(str::to_owned),
             env_presence: Vec::new(),
-            env_folders: Vec::new(),
         }
     }
 

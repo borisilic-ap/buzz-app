@@ -1373,7 +1373,7 @@ it("reviews a newer candidate discovered during a stale notice refresh without a
   if (!review) throw new Error("Expected the update review dialog");
   expect(review).toHaveAccessibleName("Update Notes");
   expect(
-    await within(review).findByText("Read your files (added)"),
+    await within(review).findByText("Read and change your files (added)"),
   ).toBeVisible();
   expect(confirm).toBeEnabled();
   expect(f.installImport).not.toHaveBeenCalled();
@@ -1875,7 +1875,9 @@ it.each(["discovered", "fresh", "publisher"] as const)(
         within(dialog).getByText(/Previous publisher: Unsigned/),
       ).toBeVisible();
     else
-      expect(within(dialog).getByText("Read your files (added)")).toBeVisible();
+      expect(
+        within(dialog).getByText("Read and change your files (added)"),
+      ).toBeVisible();
     fireEvent.click(confirm);
     await waitFor(() =>
       expect(f.installImport).toHaveBeenCalledExactlyOnceWith(

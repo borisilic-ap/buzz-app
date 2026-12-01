@@ -294,24 +294,24 @@ export interface Host {
   ) => Promise<Readonly<{ bytes: Uint8Array; size: number }>>;
   /** Writes `bytes` to `path`, replacing it whole through a temp file beside
    * it. Refuses a link at `path` or any folder above it, as every write does.
-   * `host.fileWrites`. */
+   * `host.files`. */
   writeFile?: (path: string, bytes: Uint8Array) => Promise<void>;
   /** Copies `from` to `to`: `keepMtime` gives it `from`'s time,
    * `ensureTrailingNewline` finishes an unfinished last line, and `noClobber`
    * adds it only when nothing is at `to`, resolving `false` if something was.
-   * `host.fileWrites`. */
+   * `host.files`. */
   copyFile?: (
     from: string,
     to: string,
     options?: HostCopyOptions,
   ) => Promise<boolean>;
-  /** Removes a file; a missing one is fine. `host.fileWrites`. */
+  /** Removes a file; a missing one is fine. `host.files`. */
   removeFile?: (path: string) => Promise<void>;
   /** Deletes a whole private folder, or anything in one; a link goes, never
-   * what it names. `host.fileWrites`. */
+   * what it names. `host.files`. */
   deletePrivate?: (path: string) => Promise<void>;
   /** Links `path` to `target` unless something is there: a symlink, or on
-   * Windows a junction, for folders only. `host.fileWrites`. */
+   * Windows a junction, for folders only. `host.files`. */
   link?: (target: string, path: string) => Promise<void>;
   /** The names directly in the folder `dir`, which must not be a link.
    * `host.files`. */
@@ -320,7 +320,7 @@ export interface Host {
    * `host.files`. */
   readLink?: (path: string) => Promise<string | null>;
   /** The folder `name`, one the manifest lists in the process's
-   * `managed.envFolders`, names in the environment it would start with, when
+   * `host.files`, names in the environment it would start with, when
    * that is an absolute path. `host.files`. */
   envFolder?: (processId: string, name: string) => Promise<string | null>;
   /** Buzz's private folder `name` beside its data, created only the user can

@@ -32,11 +32,9 @@
         "agentEnv": true,
         "managed": {
           "dir": "codex",
-          "entry": "bin/codex",
-          "envFolders": ["CODEX_HOME"]
+          "entry": "bin/codex"
         }
       }
-    ],
-    "fileWrites": true
+    ]
   }
 }

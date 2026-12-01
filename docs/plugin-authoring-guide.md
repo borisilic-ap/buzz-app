@@ -247,8 +247,7 @@ Declare in `manifest.json` the commands, processes, network origins and files yo
 - `await ctx.host.request({ url, method?, headers?, body? })` calls a declared HTTPS origin and returns `{ status, headers, body }`. Plain `fetch` to other origins is blocked, so use this.
 - `await ctx.host.writeClipboardText?.(text)` copies plain text the way Buzz does. It needs no grant; check it exists.
 - `ctx.host.spawn?.(id, { args?, onStdout? })` starts a declared process (desktop only).
-- `files: true` enables `ctx.host.readFile` and `ctx.host.resolveDirectory`.
-- `fileWrites: true` enables `ctx.host.writeFile`, `copyFile`, `link`, `removeFile` and `deletePrivate`. Each refuses a symlink or Windows reparse point at the path or any folder above it, and writes through a temp file that replaces the target whole. `deletePrivate` deletes only inside folders from `ctx.host.privateFolder`, and `link` makes only folder links (junctions) on Windows.
+- `files: true` enables `ctx.host.readFile`, `resolveDirectory`, `envFolder`, `writeFile`, `copyFile`, `link`, `removeFile` and `deletePrivate`. `envFolder` returns a variable from a declared process's environment only when it is an absolute path. Each write refuses a symlink or Windows reparse point at the path or any folder above it, and writes through a temp file that replaces the target whole. `deletePrivate` deletes only inside folders from `ctx.host.privateFolder`, and `link` makes only folder links (junctions) on Windows.
 
 Other grants (`mcp`, `managedFiles`, `publicImages`, `publicPages`, `agentHooks`, `agentPromptSections`) are in the types. A host that doesn't know a `host` field refuses the whole manifest.
 
