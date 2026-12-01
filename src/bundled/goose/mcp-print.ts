@@ -43,7 +43,7 @@ function named(value: unknown, key = ""): unknown {
   );
 }
 
-/** goose's own extensions as v1.60.2 lists them: key, enabled and the
+/** goose's own extensions as v1.61.0 lists them: key, enabled and the
  * definition (type, command, args, URL, env and header names, socket,
  * scopes, tool allowlist, timeout), without values. goose doesn't list a
  * stdio server's working folder, so a change to only that isn't seen. */
