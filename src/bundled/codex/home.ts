@@ -175,7 +175,7 @@ export type SignInHost = Readonly<{
   files: HomeFiles;
   /** Makes Buzz's private folder `name` beside its data. */
   privateFolder(name: string): Promise<string>;
-  /** Makes the folder `path`, if needed, and resolves to it. */
+  /** Makes the folder `path`, if needed. */
   makeFolder(path: string): Promise<string>;
   /** The names directly in the folder `dir`. */
   listEntries(dir: string): Promise<readonly string[]>;
@@ -219,7 +219,9 @@ export async function signIn(
       await files.deletePrivate(join(logins, name));
   }
   const id = Math.random().toString(36).slice(2, 10);
-  const temp = await host.makeFolder(join(logins, `${now}-${id}`));
+  // Kept as joined, so `deletePrivate` sees the private folder's own path.
+  const temp = join(logins, `${now}-${id}`);
+  await host.makeFolder(temp);
   try {
     const config = join(shared, "config.toml");
     if (await files.stat(config))
