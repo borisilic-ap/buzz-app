@@ -528,7 +528,12 @@ fn artifacts_may_be_under_home() {
         PathBuf::from(path(at_home(process("~/tools/agent")).unwrap())),
         expand_home("~").unwrap().join("tools/agent")
     );
-    assert_eq!(path(at_home(process("/opt/agent")).unwrap()), "/opt/agent");
+    let absolute = if cfg!(windows) {
+        r"C:\opt\agent"
+    } else {
+        "/opt/agent"
+    };
+    assert_eq!(path(at_home(process(absolute)).unwrap()), absolute);
 }
 
 #[cfg(unix)]
