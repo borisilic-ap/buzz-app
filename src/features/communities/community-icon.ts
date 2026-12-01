@@ -50,12 +50,50 @@ export function communityIcon(value: unknown): string | undefined {
   return undefined;
 }
 
-/** Public NIP-11 discovery, without join policy or a relay session. */
-export async function readPublicRelayInfo(
+const RELAY_INFO_TTL = 5 * 60_000;
+const relayInfo = new Map<
+  string,
+  { at: number; read: Promise<Record<string, unknown>> }
+>();
+
+/**
+ * Public NIP-11 discovery, without join policy or a relay session. Every
+ * reader of one community shares the in-flight read and a recent answer, keyed
+ * by its canonical ID so an alias and its origin are one community. `fresh`
+ * starts a new read; a failed read is not kept.
+ */
+export function readPublicRelayInfo(
   id: string,
   signal: AbortSignal,
+  { fresh = false } = {},
 ): Promise<Record<string, unknown>> {
-  const bounded = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
+  let key: string;
+  try {
+    key = communityDestination(id).id;
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  let entry = relayInfo.get(key);
+  if (fresh || !entry || Date.now() - entry.at >= RELAY_INFO_TTL) {
+    const read = fetchPublicRelayInfo(key);
+    const created = { at: Date.now(), read };
+    entry = created;
+    relayInfo.set(key, created);
+    read.catch(() => {
+      if (relayInfo.get(key) === created) relayInfo.delete(key);
+    });
+  }
+  return untilAborted(entry.read, signal);
+}
+
+/** Forgets the shared NIP-11 answer for `id`, or for every community. */
+export function forgetPublicRelayInfo(id?: string) {
+  if (id === undefined) relayInfo.clear();
+  else relayInfo.delete(communityDestination(id).id);
+}
+
+async function fetchPublicRelayInfo(id: string) {
+  const bounded = AbortSignal.timeout(12_000);
   let info: unknown;
   if (nativeIdentityEnabled()) info = await nativeRelayInfo(id, bounded);
   else {
@@ -70,6 +108,17 @@ export async function readPublicRelayInfo(
   if (!info || typeof info !== "object" || Array.isArray(info))
     throw new Error("Community information unavailable");
   return info as Record<string, unknown>;
+}
+
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    promise
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", abort));
+  });
 }
 
 /** Existing optional NIP-11 presentation. */

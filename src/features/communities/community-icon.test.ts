@@ -3,6 +3,8 @@ import {
   communityIcon,
   communityPresentation,
   fetchCommunityPresentation,
+  forgetPublicRelayInfo,
+  readPublicRelayInfo,
 } from "./community-icon";
 
 it("accepts bounded image URLs and rejects executable or malformed relay metadata", () => {
@@ -45,7 +47,10 @@ it("accepts bounded image URLs and rejects executable or malformed relay metadat
     expect(communityIcon(value)).toBeUndefined();
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  forgetPublicRelayInfo();
+});
 
 it("registers before NIP-11 discovery without opening a session", async () => {
   const calls: string[] = [];
@@ -74,6 +79,44 @@ it("registers before NIP-11 discovery without opening a session", async () => {
     "POST /api/relay/register",
     "GET /api/relay/https%3A%2F%2Frelay.example/icon-info",
   ]);
+});
+
+it("shares one NIP-11 read per community across an alias and its origin", async () => {
+  const reads: string[] = [];
+  let answer = 0;
+  let fail = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      if (!input.endsWith("/icon-info")) return Response.json({});
+      reads.push(input);
+      if (fail) return new Response(null, { status: 503 });
+      return Response.json({ answer: ++answer });
+    }),
+  );
+  const signal = new AbortController().signal;
+  const origin = "https://secondary.example";
+  const [alias, canonical] = await Promise.all([
+    readPublicRelayInfo("secondary", signal),
+    readPublicRelayInfo(origin, signal),
+  ]);
+  expect([alias, canonical]).toEqual([{ answer: 1 }, { answer: 1 }]);
+  expect(await readPublicRelayInfo(origin, signal)).toEqual({ answer: 1 });
+  expect(reads).toEqual(["/api/relay/secondary/icon-info"]);
+
+  const aborted = new AbortController();
+  const held = readPublicRelayInfo(origin, aborted.signal, { fresh: true });
+  aborted.abort();
+  await expect(held).rejects.toBeDefined();
+  expect(await readPublicRelayInfo("secondary", signal)).toEqual({ answer: 2 });
+
+  fail = true;
+  await expect(
+    readPublicRelayInfo(origin, signal, { fresh: true }),
+  ).rejects.toThrow();
+  fail = false;
+  expect(await readPublicRelayInfo(origin, signal)).toEqual({ answer: 3 });
+  expect(reads).toHaveLength(4);
 });
 
 it("resolves canonical community presentation with local names and safe published icons", () => {

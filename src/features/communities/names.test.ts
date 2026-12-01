@@ -9,6 +9,7 @@ import {
   publishedCommunityName,
 } from "./names";
 import { flush } from "../relay/testing";
+import { forgetPublicRelayInfo } from "./community-icon";
 
 const viewer = "a".repeat(64);
 const other = "c".repeat(64);
@@ -64,6 +65,7 @@ afterEach(async () => {
   localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  forgetPublicRelayInfo();
 });
 
 it("keeps legacy names as defaults; late public evidence cannot overwrite a saved nickname", async () => {

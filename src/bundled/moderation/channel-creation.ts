@@ -31,7 +31,9 @@ export function loadChannelCreation(community: string, fresh = false) {
   if (entry.read) return entry.read;
   if (!fresh && entry.at !== undefined && Date.now() - entry.at < TTL)
     return Promise.resolve();
-  entry.read = readPublicRelayInfo(community, AbortSignal.timeout(12_000))
+  entry.read = readPublicRelayInfo(community, AbortSignal.timeout(12_000), {
+    fresh,
+  })
     .then(
       (info) => {
         entry.value = channelCreationFromInfo(info);
