@@ -332,6 +332,7 @@ mod tests {
     fn built_in_rules() -> Vec<Rule> {
         rules_from_build(BUILD)
     }
+    #[cfg(unix)]
     fn built_in() -> AccessRules {
         AccessRules {
             rules: built_in_rules(),
