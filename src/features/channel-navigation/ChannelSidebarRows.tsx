@@ -18,6 +18,10 @@ import styles from "./ChannelSidebarRows.module.css";
 // Fast Refresh preserves refs; a replaced module must restart the prepared batch.
 const animationGeneration = {};
 
+const fadeSeconds = 0.1;
+// Generous beside the fade, so only a lost completion ever reaches it.
+const fadeDeadlineMs = 500;
+
 type RowPositions = Map<HTMLElement, { index: number; top: number }>;
 
 const reducedMotionQuery = "(prefers-reduced-motion: reduce)";
@@ -126,14 +130,23 @@ export const ChannelSidebarRows = memo(function ChannelSidebarRows({
     return () => clearTimeout(timer);
   }, [animated, desired, fading.size, order, sameMembers, updateOrder]);
   // Finish the prepared batch; subsequent activity gets its own quiet period.
+  const finishBatch = useCallback(() => {
+    pending.current.clear();
+    updateOrder(target.current);
+    setFading((previous) => (previous.size ? new Set() : previous));
+  }, [updateOrder]);
   const applyOrder = useCallback(
     (id: string) => {
-      if (!pending.current.delete(id) || pending.current.size) return;
-      updateOrder(target.current);
-      setFading((previous) => (previous.size ? new Set() : previous));
+      if (pending.current.delete(id) && !pending.current.size) finishBatch();
     },
-    [updateOrder],
+    [finishBatch],
   );
+  // A fade whose completion never arrives must not leave its rows invisible.
+  useEffect(() => {
+    if (!fading.size) return;
+    const timer = setTimeout(finishBatch, fadeDeadlineMs);
+    return () => clearTimeout(timer);
+  }, [fading, finishBatch]);
   // Membership changes render immediately, before their old slots can be read.
   // Preserve presence fades, but do not slide from an unverified baseline.
   const rows = sameMembers
@@ -263,7 +276,7 @@ const ChannelRow = memo(
         initial={{ opacity: animated ? 0 : 1 }}
         animate={{ opacity: hiding ? 0 : 1 }}
         exit={{ opacity: 0 }}
-        transition={{ duration: animated ? 0.1 : 0 }}
+        transition={{ duration: animated ? fadeSeconds : 0 }}
         onAnimationComplete={() => {
           if (hiding && present) onHidden(String(children.key));
         }}

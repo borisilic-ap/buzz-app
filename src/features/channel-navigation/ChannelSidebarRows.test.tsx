@@ -5,16 +5,23 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ChannelSidebarRows } from "./ChannelSidebarRows";
 
 // Motion captures RAF at import; route it through the test-controlled clock.
-vi.hoisted(() => {
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
-    window.setTimeout(() => callback(performance.now()), 16),
-  );
+// A held frame stands in for an animation whose completion never arrives.
+const frames = vi.hoisted(() => {
+  const frames = { held: [] as FrameRequestCallback[] | undefined };
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    if (frames.held) return frames.held.push(callback);
+    return window.setTimeout(() => callback(performance.now()), 16);
+  });
   vi.stubGlobal("cancelAnimationFrame", (id: number) =>
     window.clearTimeout(id),
   );
+  return frames;
 });
 
 afterEach(async () => {
+  for (const callback of frames.held?.splice(0) ?? [])
+    window.setTimeout(() => callback(performance.now()), 16);
+  frames.held = undefined;
   cleanup();
   // Do not strand Motion's captured frame callback when restoring real timers.
   if (vi.isFakeTimers()) await vi.runOnlyPendingTimersAsync();
@@ -101,6 +108,26 @@ it("cancels a distant fade when the desired order returns to the displayed order
   expect(echo.parentElement).toHaveStyle({ opacity: "1" });
   expect(screen.getByRole("button", { name: "echo" })).toBe(echo);
   expect(echo).toHaveFocus();
+});
+
+it("shows distant rows in their new order when a fade never finishes", async () => {
+  vi.useFakeTimers();
+  const original = ["alpha", "beta", "gamma", "delta", "echo"];
+  const promoted = ["echo", "alpha", "beta", "gamma", "delta"];
+  const view = render(rows(original));
+  const echo = screen.getByRole("button", { name: "echo" });
+  view.rerender(rows(promoted));
+  await act(() => vi.advanceTimersByTimeAsync(200));
+  frames.held = [];
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.getAllByRole("button").map((node) => node.textContent)).toEqual(
+    promoted,
+  );
+  for (const callback of frames.held.splice(0))
+    window.setTimeout(() => callback(performance.now()), 16);
+  frames.held = undefined;
+  await act(() => vi.advanceTimersByTimeAsync(200));
+  expect(echo.parentElement).toHaveStyle({ opacity: "1" });
 });
 
 it("preserves the stationary middle row and its appearance when neighbors swap", async () => {
