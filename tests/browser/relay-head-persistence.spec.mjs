@@ -251,3 +251,110 @@ test("cached heads preserve the budget through an aborted save and version 2 cle
   expect(result.remaining).toBe(0);
   expect(result.underByteLimit).toEqual([["channel-68"], ["channel-69"]]);
 });
+
+test("startup roster saves keep newer peer events and apply changes at the byte limit", async ({
+  page,
+  context,
+  sourceOrigin,
+}) => {
+  const url = `${sourceOrigin}/relay-roster-persistence-test`;
+  await context.route(url, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+  );
+  await page.goto(url);
+  const saved = await page.evaluate(async () => {
+    const { createHeadPersistence } = await import(
+      "/src/features/relay/persistence.ts"
+    );
+    const { keypair, signed } = await import("/src/features/relay/testing.ts");
+    const key = keypair();
+    const viewer = "1".repeat(64);
+    const origin = "https://example.org";
+    const source = { relayAuthor: key.pubkey, savedAt: Date.now() };
+    const open = () => createHeadPersistence(viewer, origin);
+    const first = open();
+    const peer = open();
+    const reopened = open();
+    const afterClear = open();
+    const entries = new Map();
+    const event = (channel, kind, created_at, content, tags) =>
+      signed(key, {
+        kind,
+        created_at,
+        content,
+        tags: [["d", channel], ...tags],
+      });
+    const channel = (id, version, bytes = 0) => [
+      event(id, 39002, 1, "", [["p", viewer]]),
+      event(id, 39000, version, "x".repeat(bytes), [["name", id]]),
+    ];
+    const alpha = channel("alpha", 1);
+    const beta = channel("beta", 1, 4_000_000);
+    const gamma = channel("gamma", 1, 3_000_000);
+    await first.writeStartup({
+      discovery: {
+        ...source,
+        events: [...alpha, ...beta, ...gamma],
+      },
+      preferences: {
+        savedAt: source.savedAt,
+        data: {
+          sections: [],
+          assignments: {},
+          starred: [],
+          muted: [],
+          sort: {},
+        },
+      },
+    });
+    try {
+      await first.roster.read(source.relayAuthor, source.savedAt);
+      const legacy = await first.readStartup();
+      await peer.roster.read(source.relayAuthor, source.savedAt);
+      entries.set("alpha", channel("alpha", 3));
+      entries.set("beta", beta);
+      entries.set("gamma", gamma);
+      await first.roster.write(source, entries, []);
+
+      const stale = new Map(entries);
+      stale.set("alpha", channel("alpha", 2));
+      stale.set("beta", channel("beta", 2, 7_800_000));
+      stale.delete("gamma");
+      stale.set("delta", channel("delta", 1, 1_000_000));
+      await peer.roster.write(source, stale, ["gamma"]);
+      const restored = await reopened.roster.read(
+        source.relayAuthor,
+        source.savedAt,
+      );
+      const sizes = restored
+        ?.filter(({ kind }) => kind === 39000)
+        .map((event) => ({
+          channel: event.tags[0][1],
+          version: event.created_at,
+          bytes: event.content.length,
+        }));
+      await peer.clear();
+      return {
+        sizes,
+        migrated:
+          legacy?.rosterEpoch === undefined
+            ? undefined
+            : {
+                hasDiscovery: "discovery" in legacy,
+                preferences: legacy.preferences.data.sections,
+              },
+        cleared: (await afterClear.roster.author()) === undefined,
+      };
+    } finally {
+      for (const cache of [first, peer, reopened, afterClear]) cache.close();
+    }
+  });
+  expect(saved).toEqual({
+    sizes: [
+      { channel: "alpha", version: 3, bytes: 0 },
+      { channel: "beta", version: 2, bytes: 7_800_000 },
+    ],
+    migrated: { hasDiscovery: false, preferences: [] },
+    cleared: true,
+  });
+});

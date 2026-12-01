@@ -19,23 +19,32 @@ const held = () => {
   return { promise, release };
 };
 async function cached(page) {
-  return page.evaluate(
-    () =>
-      new Promise((resolve, reject) => {
-        const request = indexedDB.open("buzz-channel-heads-v1", 2);
+  return page.evaluate(async () => {
+    async function read(name, version, stores) {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open(name, version);
         request.onerror = () => reject(request.error);
-        request.onsuccess = () => {
-          const db = request.result;
-          const tx = db.transaction(["heads", "startup"]);
-          const heads = tx.objectStore("heads").getAll();
-          const startup = tx.objectStore("startup").getAll();
-          tx.oncomplete = () => {
-            db.close();
-            resolve({ heads: heads.result, startup: startup.result });
-          };
-        };
-      }),
-  );
+        request.onsuccess = () => resolve(request.result);
+      });
+      try {
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction(stores);
+          const requests = stores.map((store) =>
+            tx.objectStore(store).getAll(),
+          );
+          tx.oncomplete = () => resolve(requests.map(({ result }) => result));
+          tx.onerror = () => reject(tx.error);
+        });
+      } finally {
+        db.close();
+      }
+    }
+    const [[heads, startup], [roster, manifest]] = await Promise.all([
+      read("buzz-channel-heads-v1", 2, ["heads", "startup"]),
+      read("buzz-channel-roster-v1", 1, ["channels", "manifest"]),
+    ]);
+    return { heads, startup, roster, manifest };
+  });
 }
 test("reload restores the selected conversation/groups before handshake and updates without replacing its DOM", async ({
   page,
@@ -84,11 +93,10 @@ test("reload restores the selected conversation/groups before handshake and upda
     )
     .toBe(true);
   await expect
-    .poll(async () =>
-      (await cached(page)).startup.some(
-        (r) => r.data.preferences && r.data.discovery,
-      ),
-    )
+    .poll(async () => {
+      const { startup, roster } = await cached(page);
+      return startup.some((r) => r.data.preferences) && roster.length > 0;
+    })
     .toBe(true);
   const gate = held();
   let requested = false;
@@ -247,15 +255,10 @@ test("fresh roster omission removes cached conversation and its next-launch reco
     ).toHaveCount(0);
     await expect
       .poll(async () => {
-        const { heads, startup } = await cached(page);
+        const { heads, roster } = await cached(page);
         return (
           heads.every((head) => head.channelId !== "alpha") &&
-          startup.every(
-            (row) =>
-              !(row.data.discovery?.events ?? []).some((event) =>
-                event.tags.some(([key, id]) => key === "d" && id === "alpha"),
-              ),
-          )
+          roster.every((row) => row.channelId !== "alpha")
         );
       })
       .toBe(true);
@@ -495,9 +498,7 @@ test.describe("populated device cache", () => {
   }, info) => {
     await open(page, app);
     await expect
-      .poll(async () =>
-        (await cached(page)).startup.some((r) => r.data.discovery),
-      )
+      .poll(async () => (await cached(page)).roster.length > 0)
       .toBe(true);
     const input = app.startupCache();
     expect(input.heads).toHaveLength(64);
@@ -512,8 +513,13 @@ test.describe("populated device cache", () => {
         const tx = db.transaction(["heads", "startup"], "readwrite");
         const request = tx.objectStore("startup").getAll();
         request.onsuccess = () => {
-          const row = request.result.find((r) => r.data.discovery);
-          row.data.discovery.events = input.discovery;
+          const row = request.result.find((r) => r.data.rosterEpoch);
+          delete row.data.rosterEpoch;
+          row.data.discovery = {
+            savedAt: Date.now(),
+            relayAuthor: input.discovery[0].pubkey,
+            events: input.discovery,
+          };
           tx.objectStore("startup").put(row);
           for (const head of input.heads)
             tx.objectStore("heads").put({
@@ -688,13 +694,12 @@ test.describe("pending startup navigation", () => {
   }) => {
     await open(page, app);
     await expect
-      .poll(async () =>
-        (await cached(page)).startup.some((row) => row.data.discovery),
-      )
+      .poll(async () => (await cached(page)).roster.length > 0)
       .toBe(true);
-    // Model a device snapshot from before Beta was joined, without altering live authority.
+    // An older build writes its roster from before Beta was joined.
+    const { discovery } = app.startupCache();
     await page.evaluate(
-      () =>
+      ({ events, relayAuthor }) =>
         new Promise((resolve, reject) => {
           const request = indexedDB.open("buzz-channel-heads-v1", 2);
           request.onerror = () => reject(request.error);
@@ -705,14 +710,12 @@ test.describe("pending startup navigation", () => {
             const rows = store.getAll();
             rows.onsuccess = () => {
               for (const row of rows.result) {
-                // The profile mirror row holds no roster.
-                if (!row.data.discovery) continue;
-                row.data.discovery.events = row.data.discovery.events.filter(
-                  (event) =>
-                    !event.tags.some(
-                      ([key, value]) => key === "d" && value === "beta",
-                    ),
-                );
+                if (!row.data.rosterEpoch) continue;
+                row.data.discovery = {
+                  savedAt: Date.now(),
+                  relayAuthor,
+                  events,
+                };
                 store.put(row);
               }
             };
@@ -722,6 +725,13 @@ test.describe("pending startup navigation", () => {
             };
           };
         }),
+      {
+        relayAuthor: discovery[0].pubkey,
+        events: discovery.filter(
+          (event) =>
+            !event.tags.some(([key, value]) => key === "d" && value === "beta"),
+        ),
+      },
     );
     const gate = held();
     let requested = false;
@@ -736,6 +746,22 @@ test.describe("pending startup navigation", () => {
       await expect(
         page.getByRole("button", { name: "Alpha", exact: true }),
       ).toBeVisible();
+      await expect
+        .poll(async () => {
+          const disk = await cached(page);
+          return {
+            hasBeta: disk.roster.some(({ channelId }) => channelId === "beta"),
+            hasLegacyRoster: disk.startup.some(
+              ({ data }) => "discovery" in data,
+            ),
+            hasPreferences: disk.startup.some(({ data }) => data.preferences),
+          };
+        })
+        .toEqual({
+          hasBeta: false,
+          hasLegacyRoster: false,
+          hasPreferences: true,
+        });
       await expect(page.getByText("Reconnecting…")).toHaveCount(0);
       await page.evaluate((viewer) => {
         window.startupNavigation = undefined;
@@ -766,5 +792,199 @@ test.describe("pending startup navigation", () => {
     } finally {
       gate.release();
     }
+  });
+});
+
+test("an older build's cache clear invalidates and removes the saved roster", async ({
+  page,
+  app,
+}) => {
+  await open(page, app);
+  await expect
+    .poll(async () => (await cached(page)).roster.length)
+    .toBeGreaterThan(0);
+  // The older clear knows only about the legacy database.
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const open = indexedDB.open("buzz-channel-heads-v1", 2);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("startup", "readwrite");
+        const startup = tx.objectStore("startup");
+        const rows = startup.getAll();
+        rows.onsuccess = () => {
+          for (const row of rows.result)
+            if (row.data.rosterEpoch) startup.delete(row.key);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  });
+  const gate = held();
+  await page.route("**/api/relay/*/session", async (route) => {
+    await gate.promise;
+    await route.fallback();
+  });
+  try {
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect
+      .poll(async () => {
+        const disk = await cached(page);
+        return [disk.roster.length, disk.manifest.length];
+      })
+      .toEqual([0, 0]);
+    await expect(page.locator('[data-channel-id="alpha"]')).toHaveCount(0);
+  } finally {
+    gate.release();
+  }
+});
+
+test.describe("startup roster writes", () => {
+  const channels = [
+    "alpha",
+    ...Array.from({ length: 95 }, (_, i) => `roster-${i}`),
+  ];
+  test.use({ channelIds: channels, savedCommunities: ["primary"] });
+
+  test("20 live updates in 10 seconds write only the changed channel and manifest", async ({
+    page,
+    app,
+  }) => {
+    const members = Array.from({ length: 40 }, (_, i) =>
+      (i + 1).toString(16).padStart(64, "0"),
+    );
+    for (const id of channels) app.serveMembers(id, members);
+    await page.clock.install();
+    await open(page, app);
+    await expect
+      .poll(async () => {
+        const { roster } = await cached(page);
+        return roster.filter(({ events }) => events.length === 2).length;
+      })
+      .toBe(channels.length);
+    await page.clock.pauseAt(new Date(Date.now() + 2_000));
+    const { manifest } = await cached(page);
+    expect(manifest[0].bytes).toBeGreaterThan(300_000);
+
+    await page.evaluate(() => {
+      const probe = { commits: [], fullReads: [], reads: [] };
+      window.rosterProbe = probe;
+      const transactions = new WeakMap();
+      for (const method of ["get", "getAll", "getAllKeys", "put", "delete"]) {
+        const original = IDBObjectStore.prototype[method];
+        IDBObjectStore.prototype[method] = function (...args) {
+          if (this.transaction.db.name === "buzz-channel-roster-v1") {
+            if (this.name === "channels" && method === "get")
+              probe.reads.push(args[0][1]);
+            if (
+              this.name === "channels" &&
+              (method === "getAll" || method === "getAllKeys")
+            )
+              probe.fullReads.push(method);
+            if (method === "put" || method === "delete") {
+              let writes = transactions.get(this.transaction);
+              if (!writes) {
+                writes = [];
+                transactions.set(this.transaction, writes);
+                this.transaction.addEventListener("complete", () =>
+                  probe.commits.push(writes),
+                );
+              }
+              const [value] = args;
+              writes.push({
+                store: this.name,
+                method,
+                channel: method === "put" ? value.channelId : value[1],
+                bytes:
+                  method === "put"
+                    ? new TextEncoder().encode(JSON.stringify(value)).length
+                    : 0,
+              });
+            }
+          }
+          return original.apply(this, args);
+        };
+      }
+    });
+
+    const start = Math.floor(Date.now() / 1000);
+    for (let i = 1; i <= 20; i++) {
+      const name = `Alpha ${i}`;
+      app.relay.publish(
+        "primary",
+        app.signRelay({
+          kind: 39000,
+          created_at: start + i,
+          tags: [["d", "alpha"], ["name", name], ["t", "stream"], ["public"]],
+          content: "",
+        }),
+      );
+      await expect(
+        page.getByRole("button", { name, exact: true }),
+      ).toBeVisible();
+      await page.clock.runFor(500);
+      await expect
+        .poll(() => page.evaluate(() => window.rosterProbe.commits.length))
+        .toBe(i);
+    }
+    const probe = await page.evaluate(() => window.rosterProbe);
+    expect(probe.fullReads).toEqual([]);
+    expect(probe.reads).toEqual(Array(20).fill("alpha"));
+    for (const writes of probe.commits) {
+      expect(writes).toEqual([
+        {
+          store: "channels",
+          method: "put",
+          channel: "alpha",
+          bytes: expect.any(Number),
+        },
+        {
+          store: "manifest",
+          method: "put",
+          channel: undefined,
+          bytes: expect.any(Number),
+        },
+      ]);
+      expect(writes[0].bytes).toBeLessThan(8_192);
+      expect(writes[1].bytes).toBeLessThan(512);
+    }
+
+    console.log(
+      "STARTUP_ROSTER_WRITES",
+      JSON.stringify({
+        rosterBytes: manifest[0].bytes,
+        updates: probe.commits.length,
+        maxChannelBytes: Math.max(...probe.commits.map(([row]) => row.bytes)),
+        maxManifestBytes: Math.max(
+          ...probe.commits.map(([, row]) => row.bytes),
+        ),
+        fullReads: probe.fullReads.length,
+      }),
+    );
+
+    // The browser clock stays paused. The regular delayed save cannot run.
+    app.removeViewer("alpha");
+    await expect
+      .poll(() => page.evaluate(() => window.rosterProbe.commits.at(-1)))
+      .toEqual([
+        { store: "channels", method: "delete", channel: "alpha", bytes: 0 },
+        {
+          store: "manifest",
+          method: "put",
+          channel: undefined,
+          bytes: expect.any(Number),
+        },
+      ]);
+    expect(
+      (await cached(page)).roster.some(
+        ({ channelId }) => channelId === "alpha",
+      ),
+    ).toBe(false);
   });
 });

@@ -1344,7 +1344,7 @@ export function createChannelStore(
       );
       void persistence?.remove(channelId).catch(() => {});
       void options.channelMedia?.forget([channelId]).catch(() => {});
-      saveDiscovery();
+      saveDiscovery([channelId]);
     }, [channelId]);
   }
   /** A window page. A head read also asks, in the same request, for the
@@ -2010,11 +2010,21 @@ export function createChannelStore(
       await yieldToHost();
     }
   }
-  function saveDiscovery() {
+  function saveDiscovery(removed: readonly string[] = []) {
     clearTimeout(discoverySave);
     discoverySave = undefined;
-    if (!persistence?.writeStartup || !discovery || !transport || disposed)
+    if (!persistence || !discovery || !transport || disposed) return;
+    if (persistence.roster) {
+      void persistence.roster
+        .write(
+          { relayAuthor: transport.relayAuthor, savedAt: now() },
+          discovery.savedChannels(),
+          removed,
+        )
+        .catch(() => {});
       return;
+    }
+    if (!persistence.writeStartup) return;
     const events = discovery.savedEvents();
     const key = [transport.relayAuthor, ...events.map(({ id }) => id)].join();
     const age = now() - (savedDiscovery?.at ?? 0);
@@ -2145,29 +2155,31 @@ export function createChannelStore(
     // Names do not depend on the saved roster: restore them alongside it.
     const profiles = restoreProfiles();
     try {
-      const saved = (await persistence.readStartup())?.discovery;
-      if (
-        !saved ||
-        saved.relayAuthor !== transport.relayAuthor ||
-        !Number.isFinite(saved.savedAt) ||
-        saved.savedAt > now() ||
-        now() - saved.savedAt > 86_400_000 ||
-        !Array.isArray(saved.events) ||
-        byteSize(saved) > 8 * 1024 * 1024
-      )
-        return;
+      let stored: unknown[] | undefined;
+      if (persistence.roster) {
+        stored = await persistence.roster.read(transport.relayAuthor, now());
+      } else {
+        const saved = (await persistence.readStartup())?.discovery;
+        if (
+          saved &&
+          saved.relayAuthor === transport.relayAuthor &&
+          Number.isFinite(saved.savedAt) &&
+          saved.savedAt <= now() &&
+          now() - saved.savedAt <= 86_400_000 &&
+          Array.isArray(saved.events) &&
+          byteSize(saved) <= 8 * 1024 * 1024
+        )
+          stored = saved.events;
+      }
+      if (!stored) return;
       const nativeEvents = await transport
-        .verifyStored?.(saved.events)
+        .verifyStored?.(stored)
         .catch(() => {});
       if (disposed || generation !== epoch || discoveryObserved) return;
       const events: RelayEvent[] = nativeEvents ?? [];
-      for (
-        let index = 0;
-        !nativeEvents && index < saved.events.length;
-        index += 12
-      ) {
+      for (let index = 0; !nativeEvents && index < stored.length; index += 12) {
         events.push(
-          ...saved.events
+          ...stored
             .slice(index, index + 12)
             .map((value) => eventDto(JSON.parse(JSON.stringify(value)))),
         );
@@ -2178,6 +2190,8 @@ export function createChannelStore(
       applyDiscovery(events, undefined, undefined, true);
       await (options.initialChannelId ? initialHydration : hydration);
     } catch {
+      // Live evidence must be able to replace a corrupt copy with the same IDs.
+      persistence.roster?.forgetBaseline();
       // Missing, corrupt or unavailable device storage never blocks fresh reads.
     } finally {
       await profiles;
@@ -2450,7 +2464,7 @@ export function createChannelStore(
     if (!cached) {
       // Catch-up delivers many batches: coalesce them into one snapshot write,
       // except revocation, which must not leave denied content on disk.
-      if (revoked) saveDiscovery();
+      if (revoked) saveDiscovery(lost);
       else discoverySave ??= setTimeout(saveDiscovery, 500);
       for (const channel of confirmed) {
         // Disk rows were display-only during hydration. Fresh membership now

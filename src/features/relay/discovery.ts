@@ -575,15 +575,23 @@ export class DiscoveryState {
     }
     this.cached.clear();
   }
-  savedEvents(): RelayEvent[] {
-    return [...this.rosters.entries()].flatMap(([id, roster]) => {
-      if (!this.authorized(id) || this.cached.has(id)) return [];
+  savedChannels(): ReadonlyMap<string, RelayEvent[]> {
+    const channels = new Map<string, RelayEvent[]>();
+    for (const [id, roster] of this.rosters) {
+      if (!this.authorized(id) || this.cached.has(id)) continue;
+      const events = [roster];
       const metadata = this.metadata.get(id);
       const creation = this.creations.get(id);
-      return metadata
-        ? [roster, metadata, ...(creation ? [creation] : [])]
-        : [roster];
-    });
+      if (metadata) {
+        events.push(metadata);
+        if (creation) events.push(creation);
+      }
+      channels.set(id, events);
+    }
+    return channels;
+  }
+  savedEvents(): RelayEvent[] {
+    return [...this.savedChannels().values()].flat();
   }
   /** Every roster channel get() serves, system channels included. Membership,
    * not listing, decides what the device may keep.
