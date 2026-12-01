@@ -86,6 +86,7 @@ function fakeHost({
       return full;
     },
     stat: async (path) => {
+      if (folders.has(resolve(path))) throw new Error(`${path} is not a file`);
       const file = files.get(resolve(path));
       if (!file) throw new Error(`${path}: No such file`);
       return { size: file.bytes.length, mtimeMs: file.mtimeMs };
@@ -241,6 +242,20 @@ describe("on macOS and Linux", () => {
     expect(fake.text(`${HOME}/config.toml`)).toBe("planted");
   });
 
+  it.each(["rules", "auth.json"])(
+    "refuses a real folder at %s",
+    async (name) => {
+      const fake = fakeHost();
+      fake.folders.add(`${HOME}/${name}`);
+      const { code, stderr } = await output(
+        new CodexLauncher(fake.host),
+        "home",
+      );
+      expect(code).toBe(1);
+      expect(stderr).toContain(`conflicts with ${HOME}/${name}`);
+    },
+  );
+
   it("finds the shared home again when Buzz inherited its own", async () => {
     const fake = fakeHost({ codexHome: HOME });
     fake.links.set(`${HOME}/config.toml`, "/elsewhere/config.toml");
@@ -349,6 +364,26 @@ describe("on Windows", () => {
     expect(fake.text(`${HOME}/.synced`)).toBe("20\n");
   });
 
+  it.each(["skills", "auth.json"])(
+    "refuses a real folder at %s",
+    async (name) => {
+      const fake = fakeHost({ windows: true });
+      fake.folders.add(`${HOME}/${name}`);
+      const { stderr } = await output(new CodexLauncher(fake.host), "home");
+      expect(stderr).toContain(`conflicts with ${HOME}/${name}`);
+    },
+  );
+
+  it("refuses a security review, which needs file links", async () => {
+    const fake = fakeHost({ windows: true });
+    const { code, stderr } = await output(
+      new CodexLauncher(fake.host),
+      "review",
+    );
+    expect(code).toBe(1);
+    expect(stderr).toContain("aren't available on Windows");
+  });
+
   it("refuses a folder link to anywhere else", async () => {
     const fake = fakeHost({ windows: true });
     fake.links.set(`${HOME}/rules`, "/elsewhere");
@@ -360,7 +395,7 @@ describe("on Windows", () => {
     const fake = fakeHost({
       windows: true,
       login: (home, files) => {
-        expect(home).toBe(`${DATA}/codex-login`);
+        expect(home).toMatch(new RegExp(`^${DATA}/codex-login/\\d+-\\w+$`));
         files.set(`${home}/auth.json`, { bytes: encode("new"), mtimeMs: 99 });
         return 0;
       },
@@ -368,7 +403,9 @@ describe("on Windows", () => {
     fake.put(`${SHARED}/auth.json`, "old", 10);
     expect((await output(new CodexLauncher(fake.host), "login")).code).toBe(0);
     expect(fake.text(`${SHARED}/auth.json`)).toBe("new");
-    expect(fake.folders.has(`${DATA}/codex-login`)).toBe(false);
+    expect(
+      [...fake.folders].some((p) => p.startsWith(`${DATA}/codex-login/`)),
+    ).toBe(false);
   });
 });
 

@@ -20,19 +20,6 @@ export function chatgptWorkspace(auth: string): string | undefined {
   return typeof id === "string" && /^[0-9A-Za-z_-]+$/.test(id) ? id : undefined;
 }
 
-/** Whether release `a` is newer than release `b`, comparing three numeric parts. */
-export function isNewer(a: string, b: string): boolean {
-  const x = a.split(".");
-  const y = b.split(".");
-  for (let i = 0; i < 3; i++) {
-    const d =
-      (Number.parseInt(x[i] ?? "", 10) || 0) -
-      (Number.parseInt(y[i] ?? "", 10) || 0);
-    if (d !== 0) return d > 0;
-  }
-  return false;
-}
-
 /**
  * The old `read-window` step over bytes read from the window's start. `page` may run past
  * `count`; `throughLine` takes the record holding the window's last byte

@@ -2,12 +2,12 @@
  * `codex.sh`'s home steps that only move files: adopting a thread, and on
  * Windows, where Buzz's home can't link to the shared files, keeping its
  * copies of them in step. Written against the host's planned write commands
- * (`HomeFiles`); nothing here reads a link, so the host refuses one wherever
- * a path is opened.
+ * (`HomeFiles`). Nothing here reads a link; the host's writes refuse one at
+ * a path or any folder above it.
  */
 
-/** A file's size and modification time, or `null` when it is missing. The
- * host refuses a link or reparse point at `path`. */
+/** A file's size and modification time, through a link, or `null` when it is
+ * missing. A folder at `path` is an error. */
 export type HomeStat = Readonly<{ size: number; mtimeMs: number }> | null;
 
 /** The host's planned file commands. Every write goes to a fresh temp file
@@ -175,22 +175,33 @@ export type SignInHost = Readonly<{
   files: HomeFiles;
   /** Makes Buzz's private folder `name` beside its data. */
   privateFolder(name: string): Promise<string>;
+  /** Makes the folder `path`, if needed, and resolves to it. */
+  makeFolder(path: string): Promise<string>;
+  /** The names directly in the folder `dir`. */
+  listEntries(dir: string): Promise<readonly string[]>;
   /** Takes `codex-home.lock`; resolves to its release. */
   lock(): Promise<() => Promise<void>>;
   /** Runs `codex login` with `CODEX_HOME` set to `home`; resolves whether it
    * signed in. */
   login(home: string): Promise<boolean>;
+  /** The time now, in milliseconds. */
+  now?: () => number;
 }>;
 
-/** The private folder a Windows sign-in is made in. */
+/** The private folder Windows sign-ins are made in, each in its own folder
+ * named `<start ms>-<random>`. */
 const LOGIN_HOME = "codex-login";
+/** A sign-in folder older than this is one a crashed sign-in left. */
+const STALE_LOGIN_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Windows `login`. With the keyring, Codex signs in under Buzz's own home.
  * Otherwise `codex login` signs out the `auth.json` it finds first, so it
  * runs in a temporary home holding only the settings; a cancelled sign-in
- * leaves the shared one working. A new sign-in moves into Buzz's home and
- * both phases of `syncSignIn` hand it to the shared one.
+ * leaves the shared one working. The browser sign-in holds no lock, so
+ * Codex keeps running meanwhile; only moving a new sign-in into Buzz's home
+ * and both phases of `syncSignIn` handing it to the shared one take
+ * `codex-home.lock`.
  */
 export async function signIn(
   host: SignInHost,
@@ -199,26 +210,33 @@ export async function signIn(
 ): Promise<boolean> {
   const { files } = host;
   if (await usesKeyring(files, shared)) return host.login(home);
-  const unlock = await host.lock();
+  const now = (host.now ?? Date.now)();
+  const logins = await host.privateFolder(LOGIN_HOME);
+  // What crashed sign-ins left goes first; a running one is newer.
+  for (const name of await host.listEntries(logins)) {
+    const started = Number(/^(\d+)-/.exec(name)?.[1]);
+    if (!(now - started < STALE_LOGIN_MS))
+      await files.deletePrivate(join(logins, name));
+  }
+  const id = Math.random().toString(36).slice(2, 10);
+  const temp = await host.makeFolder(join(logins, `${now}-${id}`));
   try {
-    // Anything a crashed sign-in left goes first.
-    await files.deletePrivate(await host.privateFolder(LOGIN_HOME));
-    const temp = await host.privateFolder(LOGIN_HOME);
+    const config = join(shared, "config.toml");
+    if (await files.stat(config))
+      await files.copyFile(config, join(temp, "config.toml"));
+    if (!(await host.login(temp))) return false;
+    const made = join(temp, "auth.json");
+    const stat = await files.stat(made);
+    if (!stat || stat.size === 0) return false;
+    const unlock = await host.lock();
     try {
-      const config = join(shared, "config.toml");
-      if (await files.stat(config))
-        await files.copyFile(config, join(temp, "config.toml"));
-      if (!(await host.login(temp))) return false;
-      const made = join(temp, "auth.json");
-      const stat = await files.stat(made);
-      if (!stat || stat.size === 0) return false;
       await files.copyFile(made, join(home, "auth.json"), { keepMtime: true });
       await syncSignIn(files, home, shared);
-      return true;
     } finally {
-      await files.deletePrivate(temp);
+      await unlock();
     }
+    return true;
   } finally {
-    await unlock();
+    await files.deletePrivate(temp);
   }
 }

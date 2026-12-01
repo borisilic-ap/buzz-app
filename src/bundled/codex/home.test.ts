@@ -220,6 +220,8 @@ describe("usesKeyring", () => {
 });
 
 describe("signIn", () => {
+  const NOW = 2_000_000_000_000;
+  const LOGINS = "/data/codex-login";
   function host(fs: ReturnType<typeof fakeFiles>, write?: string) {
     const calls: string[] = [];
     let held = false;
@@ -228,6 +230,15 @@ describe("signIn", () => {
       host: {
         files: fs.files,
         privateFolder: async (name: string) => `/data/${name}`,
+        makeFolder: async (path: string) => path,
+        listEntries: async (dir: string) => [
+          ...new Set(
+            [...fs.store.keys()]
+              .filter((p) => p.startsWith(`${dir}/`))
+              .map((p) => p.slice(dir.length + 1).split("/")[0] ?? ""),
+          ),
+        ],
+        now: () => NOW,
         lock: async () => {
           held = true;
           calls.push("lock");
@@ -238,7 +249,7 @@ describe("signIn", () => {
         },
         login: async (home: string) => {
           calls.push(
-            `login ${home === "/data/codex-login" ? "temp" : home} held=${held}`,
+            `login ${home.startsWith(`${LOGINS}/${NOW}-`) ? "temp" : home} held=${held}`,
           );
           expect(fs.store.has(`${home}/auth.json`)).toBe(false);
           if (write === undefined) return false;
@@ -253,10 +264,11 @@ describe("signIn", () => {
     const fs = fakeFiles();
     fs.put(`${SHARED}/config.toml`, "model = 'x'\n");
     fs.put(theirs, "old");
-    fs.put("/data/codex-login/auth.json", "leftover");
+    fs.put(`${LOGINS}/1-crashed/auth.json`, "leftover");
     const { host: h, calls } = host(fs, "new");
     expect(await signIn(h, HOME, SHARED)).toBe(true);
-    expect(calls).toEqual(["lock", "login temp held=true", "unlock"]);
+    // The browser sign-in holds no lock; handing it back does.
+    expect(calls).toEqual(["login temp held=false", "lock", "unlock"]);
     expect(fs.text(theirs)).toBe("new");
     expect(fs.text(ours)).toBe("new");
     expect([...fs.store.keys()].some((p) => p.includes("codex-login"))).toBe(
@@ -270,7 +282,17 @@ describe("signIn", () => {
     const { host: h, calls } = host(fs);
     expect(await signIn(h, HOME, SHARED)).toBe(false);
     expect(fs.text(theirs)).toBe("old");
-    expect(calls.at(-1)).toBe("unlock");
+    expect(calls).toEqual(["login temp held=false"]);
+    expect([...fs.store.keys()].some((p) => p.startsWith(LOGINS))).toBe(false);
+  });
+
+  it("leaves another sign-in that is still running", async () => {
+    const fs = fakeFiles();
+    const running = `${LOGINS}/${NOW - 60_000}-other/config.toml`;
+    fs.put(running, "");
+    const { host: h } = host(fs, "new");
+    expect(await signIn(h, HOME, SHARED)).toBe(true);
+    expect(fs.store.has(running)).toBe(true);
   });
 
   it("signs in under Buzz's own home with the keyring", async () => {

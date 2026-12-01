@@ -218,8 +218,13 @@ fn delete_private(data: &Path, path: &Path) -> Result<(), String> {
     };
     let folder = data.join(name);
     refuse_links(path.parent().ok_or_else(outside)?)?;
-    if !folder.exists() {
-        return Ok(());
+    // The private folder itself must be real: a link there, even a dangling
+    // one, is refused rather than followed or ignored.
+    match folder.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+        Ok(metadata) if is_link(&metadata) || !metadata.is_dir() => return Err(outside()),
+        Ok(_) => {}
     }
     if !is_private(&folder)? {
         return Err(outside());
@@ -283,8 +288,9 @@ fn read_link(path: &Path) -> Result<Option<String>, String> {
     }
     #[cfg(unix)]
     let target = std::fs::read_link(path);
+    // A Developer Mode symlink is a reparse point too, but not a junction.
     #[cfg(windows)]
-    let target = junction::get_target(path);
+    let target = junction::get_target(path).or_else(|_| std::fs::read_link(path));
     let target = target.map_err(|error| error.to_string())?;
     target
         .into_os_string()

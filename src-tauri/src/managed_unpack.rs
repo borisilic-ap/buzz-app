@@ -13,22 +13,22 @@ pub(crate) const MAX_ENTRIES: usize = 1_000;
 
 /// Unpacks the package at `archive` into `staging` and moves it to `version`
 /// once `entry` inside it is a regular file. A `version` another build put in
-/// place first counts as installed when it holds `entry` too.
+/// place first counts as installed when `installed` says so.
 pub(crate) fn place(
     archive: &Path,
     staging: &Path,
     version: &Path,
     entry: &Path,
+    installed: impl Fn() -> bool,
 ) -> Result<&'static str, String> {
-    let is_program = |dir: &Path| fs::symlink_metadata(dir.join(entry)).is_ok_and(|m| m.is_file());
     let file = fs::File::open(archive).map_err(io_error)?;
     unpack(io::BufReader::new(file), staging)?;
-    if !is_program(staging) {
+    if !fs::symlink_metadata(staging.join(entry)).is_ok_and(|m| m.is_file()) {
         return Err("The package holds no program".into());
     }
     match fs::rename(staging, version) {
         Ok(()) => Ok("installed"),
-        Err(_) if is_program(version) => Ok("already-installed"),
+        Err(_) if installed() => Ok("already-installed"),
         Err(error) => Err(io_error(error)),
     }
 }
@@ -55,12 +55,20 @@ fn unpack_within(
         }
         let mut entry = entry.map_err(bad)?;
         let relative = checked_path(&entry.path().map_err(bad)?)?;
+        let kind = entry.header().entry_type();
+        // `tar -C dir .` starts with the root itself, as `./`.
+        if relative.as_os_str().is_empty() {
+            if kind == tar::EntryType::Directory {
+                continue;
+            }
+            return Err("The package has an empty path".into());
+        }
         // Windows and macOS fold case, so two names differing by case collide.
         if !seen.insert(relative.to_string_lossy().to_lowercase()) {
             return Err(format!("The package repeats {}", relative.display()));
         }
         let target = dest.join(&relative);
-        match entry.header().entry_type() {
+        match kind {
             tar::EntryType::Directory => fs::create_dir_all(&target).map_err(io_error)?,
             tar::EntryType::Regular | tar::EntryType::Continuous => {
                 if let Some(parent) = target.parent() {
@@ -94,7 +102,7 @@ fn unpack_within(
     Ok(())
 }
 
-/// A relative path of plain names that every OS can hold.
+/// A relative path of plain names that every OS can hold; empty for the root.
 fn checked_path(path: &Path) -> Result<PathBuf, String> {
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -116,9 +124,6 @@ fn checked_path(path: &Path) -> Result<PathBuf, String> {
                 ))
             }
         }
-    }
-    if out.as_os_str().is_empty() {
-        return Err("The package has an empty path".into());
     }
     Ok(out)
 }

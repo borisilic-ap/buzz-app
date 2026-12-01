@@ -33,7 +33,7 @@ it("discloses native file access in the shared installed/import review", async (
   );
   await waitFor(() =>
     expect(
-      screen.getByText(/deletes folders only inside Buzz’s private ones/),
+      screen.getByText(/Reads follow links; changes refuse a link/),
     ).toBeVisible(),
   );
 });

@@ -1,6 +1,7 @@
 use super::*;
 
 enum Entry<'a> {
+    Dir(&'a str),
     File(&'a str, &'a [u8], u32),
     Link(&'a str),
 }
@@ -12,6 +13,7 @@ fn package(entries: &[Entry]) -> Vec<u8> {
         let mut header = tar::Header::new_gnu();
         let (name, data, kind, mode) = match entry {
             Entry::File(name, data, mode) => (*name, *data, tar::EntryType::Regular, *mode),
+            Entry::Dir(name) => (*name, &b""[..], tar::EntryType::Directory, 0o755),
             Entry::Link(name) => (*name, &b""[..], tar::EntryType::Symlink, 0o777),
         };
         header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
@@ -93,6 +95,7 @@ fn places_a_package_once_it_holds_the_program() {
             &dir.path().join(name),
             &dir.path().join("1.0.0"),
             entry,
+            || dir.path().join("1.0.0/bin/codex").is_file(),
         )
     };
     assert_eq!(place_at(".tmp-a"), Ok("installed"));
@@ -112,7 +115,34 @@ fn refuses_a_package_without_the_program() {
         &dir.path().join(".tmp"),
         &version,
         Path::new("bin/codex"),
+        || false,
     );
     assert!(result.is_err());
     assert!(!version.exists());
+}
+
+#[test]
+fn skips_the_root_folder_entry() {
+    let (dir, result) = unpacked(&[Entry::Dir("./"), Entry::File("./bin/codex", b"#!", 0o755)]);
+    assert_eq!(result, Ok(()));
+    assert!(dir.path().join("out/bin/codex").is_file());
+    assert!(unpacked(&[Entry::File("./", b"", 0o644)]).1.is_err());
+}
+
+#[test]
+fn a_version_that_is_not_installed_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("codex.tar.gz");
+    fs::write(&archive, package(&[Entry::File("bin/codex", b"#!", 0o755)])).unwrap();
+    let version = dir.path().join("1.0.0");
+    fs::create_dir_all(version.join("bin/codex")).unwrap();
+    fs::write(version.join("other"), b"").unwrap();
+    let result = place(
+        &archive,
+        &dir.path().join(".tmp"),
+        &version,
+        Path::new("bin/codex"),
+        || false,
+    );
+    assert!(result.is_err());
 }

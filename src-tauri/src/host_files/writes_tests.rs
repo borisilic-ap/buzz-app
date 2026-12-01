@@ -163,6 +163,22 @@ fn delete_private_removes_a_link_but_not_what_it_names() {
 }
 
 #[test]
+fn delete_private_refuses_a_link_at_the_private_folder() {
+    let (_temp, data) = dir();
+    let (_outside, outside) = dir();
+    let target = private(&outside, "codex-login");
+    std::fs::write(target.join("keep"), "x").unwrap();
+    symlink(&target, &data.join("codex-login"));
+    assert!(delete_private(&data, &data.join("codex-login")).is_err());
+    assert!(delete_private(&data, &data.join("codex-login/keep")).is_err());
+    assert!(target.join("keep").exists());
+    // A dangling link is refused too, not taken as nothing to delete.
+    std::fs::remove_dir_all(&target).unwrap();
+    assert!(delete_private(&data, &data.join("codex-login")).is_err());
+    assert!(data.join("codex-login").symlink_metadata().is_ok());
+}
+
+#[test]
 fn link_makes_a_link_once_and_reads_it_back() {
     let (_temp, base) = dir();
     std::fs::create_dir(base.join("skills")).unwrap();

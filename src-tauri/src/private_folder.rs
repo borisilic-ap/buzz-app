@@ -70,9 +70,16 @@ fn restrict(folder: &Path) -> Result<(), String> {
     }
 }
 
-/// Whether `folder` is one only the user can open.
+/// Whether `folder` is a real folder, not a link or junction to one, that
+/// only the user can open.
 #[cfg(windows)]
 pub(crate) fn is_private(folder: &Path) -> Result<bool, String> {
+    let metadata = folder
+        .symlink_metadata()
+        .map_err(|error| error.to_string())?;
+    if crate::managed::is_link(&metadata) || !metadata.is_dir() {
+        return Ok(false);
+    }
     windows::private(folder)
 }
 

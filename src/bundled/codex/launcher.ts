@@ -76,6 +76,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const missing = (error: unknown) =>
   /No such file|not found|cannot find/i.test(String(error));
+const notAFile = (error: unknown) => /is not a file/i.test(String(error));
 
 /** The host's file commands as `HomeFiles`. */
 export function homeFiles(host: LauncherHost): HomeFiles {
@@ -85,6 +86,9 @@ export function homeFiles(host: LauncherHost): HomeFiles {
         ({ size, mtimeMs }) => ({ size, mtimeMs }),
         (error) => {
           if (missing(error)) return null;
+          // A real folder where Buzz keeps a file or a link.
+          if (notAFile(error))
+            throw new Error(`Buzz's Codex setup conflicts with ${path}`);
           throw error;
         },
       ),
@@ -366,6 +370,9 @@ export class CodexLauncher {
    * else, such as a file planted before the plugin protected it, goes. Under
    * the home lock, so a review never relinks a sign-in still being made. */
   private async review(shared: string) {
+    // Reviews link files, which Windows allows only in Developer Mode.
+    if (this.host.windows)
+      throw new Error("Codex security reviews aren't available on Windows");
     const state = await this.host.privateFolder("codex-review-state");
     const review = await this.host.privateFolder("codex-review-home");
     for (const name of REVIEW_FOLDERS)
@@ -438,6 +445,8 @@ export class CodexLauncher {
         {
           files: this.files,
           privateFolder: (name) => this.host.privateFolder(name),
+          makeFolder: (path) => this.host.resolveDirectory(path),
+          listEntries: (dir) => this.host.listEntries(dir),
           lock: () => this.lock(),
           login: async (at) => {
             code = await run(

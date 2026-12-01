@@ -273,14 +273,14 @@ function hostDeclarations(
               "Files: read, change and remove any file · full user access",
             title: "Files:",
             label: "Read and change your files",
-            hint: "Can read, write, copy, link and remove any file your account can, never through a link.",
+            hint: "Can read, write, copy, link and remove any file your account can; changes never go through a link.",
             icon: FolderOpenIcon,
             details: (
               <p className="m-0">
                 Reads, writes, copies, links and removes files and resolves
-                folders with your account’s full access. It refuses a link at
-                the file or at any folder above it, and deletes folders only
-                inside Buzz’s private ones.
+                folders with your account’s full access. Reads follow links;
+                changes refuse a link at the file or at any folder above it, and
+                delete folders only inside Buzz’s private ones.
               </p>
             ),
           },

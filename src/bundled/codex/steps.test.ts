@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { chatgptWorkspace, isNewer, windowBytes } from "./steps";
+import { chatgptWorkspace, windowBytes } from "./steps";
 
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 const page = (s: string) => new TextEncoder().encode(s);
@@ -21,14 +21,6 @@ describe("chatgptWorkspace", () => {
       chatgptWorkspace('{"auth_mode":"chatgpt","tokens":{}}'),
     ).toBeUndefined();
     expect(chatgptWorkspace("{")).toBeUndefined();
-  });
-});
-
-describe("isNewer", () => {
-  it("compares numerically, part by part", () => {
-    expect(isNewer("0.10.0", "0.9.9")).toBe(true);
-    expect(isNewer("1.0.0", "1.0.0")).toBe(false);
-    expect(isNewer("0.9.9", "0.10.0")).toBe(false);
   });
 });
 

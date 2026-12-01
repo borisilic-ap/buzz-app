@@ -319,9 +319,8 @@ export interface Host {
   /** What the link at `path` names, or `null` when it is not a link.
    * `host.files`. */
   readLink?: (path: string) => Promise<string | null>;
-  /** The folder `name`, one the manifest lists in the process's
-   * `host.files`, names in the environment it would start with, when
-   * that is an absolute path. `host.files`. */
+  /** The folder the variable `name` names in the environment the declared
+   * process would start with, when that is an absolute path. `host.files`. */
   envFolder?: (processId: string, name: string) => Promise<string | null>;
   /** Buzz's private folder `name` beside its data, created only the user can
    * open; refuses one that is a link. `host.files`. */

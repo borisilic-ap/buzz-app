@@ -431,30 +431,55 @@ async fn install_package(
     std::fs::create_dir_all(root).map_err(|_| "Could not make the install folder")?;
     check(root, true)?;
     let tag = uuid::Uuid::new_v4().simple().to_string();
-    let part = root.join(format!(".part-{tag}"));
-    let unpacked = root.join(format!(".tmp-{version}-{tag}"));
-    let result = match download(client, url, &part).await {
-        Ok(hash) if hash == sha256 => {
-            let (root, part, unpacked, version) = (
-                root.to_path_buf(),
-                part.clone(),
-                unpacked.clone(),
-                version.to_owned(),
-            );
-            let (managed, program_name) = (managed.clone(), program_name.to_owned());
-            tauri::async_runtime::spawn_blocking(move || {
-                let entry = target(Path::new(""), &managed, &program_name, "");
-                crate::managed_unpack::place(&part, &unpacked, &root.join(&version), &entry)
-            })
-            .await
-            .map_err(|_| "Install failed".to_owned())?
+    let part = Part(root.join(format!(".part-{tag}")));
+    if download(client, url, &part.0).await? != sha256 {
+        return Err("The download did not match its checksum".into());
+    }
+    let (root, managed) = (root.to_path_buf(), managed.clone());
+    let (program_name, version) = (program_name.to_owned(), version.to_owned());
+    // The guards move in, so a cancelled install still cleans up after the
+    // unpack it can't stop. Every unpack runs under `.lock`, so a leftover
+    // staging folder belongs to no running install.
+    tauri::async_runtime::spawn_blocking(move || {
+        let _held = hold(&root.join(".lock"))?;
+        let installed = || program(&root, &managed, &program_name, &version).is_ok();
+        if installed() {
+            return Ok("already-installed");
         }
-        Ok(_) => Err("The download did not match its checksum".into()),
-        Err(error) => Err(error),
+        sweep_staging(&root);
+        let staging = Staging(root.join(format!(".tmp-{version}-{tag}")));
+        let entry = target(Path::new(""), &managed, &program_name, "");
+        crate::managed_unpack::place(&part.0, &staging.0, &root.join(&version), &entry, installed)
+    })
+    .await
+    .map_err(|_| "Install failed".to_owned())?
+}
+
+/// A folder a package unpacks into, deleted unless it was moved into place.
+struct Staging(PathBuf);
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Removes the `.tmp-*` folders an install that crashed left in `root`.
+fn sweep_staging(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
     };
-    let _ = std::fs::remove_file(&part);
-    let _ = std::fs::remove_dir_all(&unpacked);
-    result
+    for entry in entries.flatten() {
+        let staging = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.starts_with(".tmp-"));
+        let real_folder = std::fs::symlink_metadata(entry.path())
+            .is_ok_and(|metadata| metadata.is_dir() && !is_link(&metadata));
+        if staging && real_folder {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Whether the version's program is already installed with these bytes; if
@@ -971,6 +996,24 @@ mod tests {
         .await;
         assert_eq!(installed, Err("The managed copy is a link".into()));
         assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn sweeping_removes_only_leftover_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for name in [".tmp-1.0.0-a/bin", "1.0.0/bin", "keep"] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+        }
+        std::fs::write(root.join(".tmp-file"), "x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("keep"), root.join(".tmp-link")).unwrap();
+        sweep_staging(root);
+        assert!(!root.join(".tmp-1.0.0-a").exists());
+        assert!(root.join("1.0.0/bin").is_dir());
+        assert!(root.join(".tmp-file").is_file());
+        #[cfg(unix)]
+        assert!(root.join(".tmp-link").symlink_metadata().is_ok());
     }
 
     #[test]
