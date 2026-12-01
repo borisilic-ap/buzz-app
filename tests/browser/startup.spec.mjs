@@ -46,6 +46,14 @@ async function cached(page) {
     return { heads, startup, roster, manifest };
   });
 }
+async function openLegacyCachePage(page, origin) {
+  // A downgraded build edits storage after the newer document has closed.
+  const url = new URL("/legacy-startup-cache", origin).href;
+  await page.route(url, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+  );
+  await page.goto(url);
+}
 test("reload restores the selected conversation/groups before handshake and updates without replacing its DOM", async ({
   page,
   app,
@@ -693,13 +701,19 @@ test.describe("pending startup navigation", () => {
     app,
   }) => {
     await open(page, app);
+    const scope = `${app.viewer}:https://primary.example`;
     await expect
-      .poll(async () => (await cached(page)).roster.length > 0)
+      .poll(async () =>
+        (await cached(page)).roster.some(
+          (row) => row.scope === scope && row.channelId === "beta",
+        ),
+      )
       .toBe(true);
     // An older build writes its roster from before Beta was joined.
+    await openLegacyCachePage(page, app.origin);
     const { discovery } = app.startupCache();
     await page.evaluate(
-      ({ events, relayAuthor }) =>
+      ({ events, relayAuthor, scope }) =>
         new Promise((resolve, reject) => {
           const request = indexedDB.open("buzz-channel-heads-v1", 2);
           request.onerror = () => reject(request.error);
@@ -707,17 +721,11 @@ test.describe("pending startup navigation", () => {
             const db = request.result;
             const tx = db.transaction("startup", "readwrite");
             const store = tx.objectStore("startup");
-            const rows = store.getAll();
-            rows.onsuccess = () => {
-              for (const row of rows.result) {
-                if (!row.data.rosterEpoch) continue;
-                row.data.discovery = {
-                  savedAt: Date.now(),
-                  relayAuthor,
-                  events,
-                };
-                store.put(row);
-              }
+            const found = store.get(scope);
+            found.onsuccess = () => {
+              const row = found.result;
+              row.data.discovery = { savedAt: Date.now(), relayAuthor, events };
+              store.put(row);
             };
             tx.oncomplete = () => {
               db.close();
@@ -726,6 +734,7 @@ test.describe("pending startup navigation", () => {
           };
         }),
       {
+        scope,
         relayAuthor: discovery[0].pubkey,
         events: discovery.filter(
           (event) =>
@@ -741,7 +750,7 @@ test.describe("pending startup navigation", () => {
       await route.fallback();
     });
     try {
-      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.goto(app.origin, { waitUntil: "domcontentloaded" });
       await expect.poll(() => requested).toBe(true);
       await expect(
         page.getByRole("button", { name: "Alpha", exact: true }),
@@ -750,11 +759,15 @@ test.describe("pending startup navigation", () => {
         .poll(async () => {
           const disk = await cached(page);
           return {
-            hasBeta: disk.roster.some(({ channelId }) => channelId === "beta"),
-            hasLegacyRoster: disk.startup.some(
-              ({ data }) => "discovery" in data,
+            hasBeta: disk.roster.some(
+              (row) => row.scope === scope && row.channelId === "beta",
             ),
-            hasPreferences: disk.startup.some(({ data }) => data.preferences),
+            hasLegacyRoster: disk.startup.some(
+              (row) => row.key === scope && "discovery" in row.data,
+            ),
+            hasPreferences: disk.startup.some(
+              (row) => row.key === scope && row.data.preferences,
+            ),
           };
         })
         .toEqual({
@@ -800,11 +813,15 @@ test("an older build's cache clear invalidates and removes the saved roster", as
   app,
 }) => {
   await open(page, app);
+  const scope = `${app.viewer}:https://primary.example`;
   await expect
-    .poll(async () => (await cached(page)).roster.length)
-    .toBeGreaterThan(0);
+    .poll(async () =>
+      (await cached(page)).roster.some((row) => row.scope === scope),
+    )
+    .toBe(true);
   // The older clear knows only about the legacy database.
-  await page.evaluate(async () => {
+  await openLegacyCachePage(page, app.origin);
+  await page.evaluate(async (scope) => {
     const db = await new Promise((resolve, reject) => {
       const open = indexedDB.open("buzz-channel-heads-v1", 2);
       open.onsuccess = () => resolve(open.result);
@@ -814,31 +831,30 @@ test("an older build's cache clear invalidates and removes the saved roster", as
       await new Promise((resolve, reject) => {
         const tx = db.transaction("startup", "readwrite");
         const startup = tx.objectStore("startup");
-        const rows = startup.getAll();
-        rows.onsuccess = () => {
-          for (const row of rows.result)
-            if (row.data.rosterEpoch) startup.delete(row.key);
-        };
+        startup.delete(scope);
         tx.oncomplete = resolve;
         tx.onerror = () => reject(tx.error);
       });
     } finally {
       db.close();
     }
-  });
+  }, scope);
   const gate = held();
   await page.route("**/api/relay/*/session", async (route) => {
     await gate.promise;
     await route.fallback();
   });
   try {
-    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.goto(app.origin, { waitUntil: "domcontentloaded" });
     await expect
       .poll(async () => {
         const disk = await cached(page);
-        return [disk.roster.length, disk.manifest.length];
+        return [
+          disk.roster.some((row) => row.scope === scope),
+          disk.manifest.some((row) => row.scope === scope),
+        ];
       })
-      .toEqual([0, 0]);
+      .toEqual([false, false]);
     await expect(page.locator('[data-channel-id="alpha"]')).toHaveCount(0);
   } finally {
     gate.release();
