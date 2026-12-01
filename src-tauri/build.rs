@@ -19,12 +19,12 @@ mod enterprise_relay_url;
 mod federated_identity_config;
 #[path = "src/nsec_backup_config.rs"]
 mod nsec_backup_config;
-#[path = "src/update_channel_config.rs"]
-#[allow(dead_code)]
-mod update_channel_config;
 #[allow(dead_code)]
 #[path = "src/relay_policy.rs"]
 mod relay_policy;
+#[path = "src/update_channel_config.rs"]
+#[allow(dead_code)]
+mod update_channel_config;
 
 #[cfg_attr(test, allow(dead_code))]
 fn main() {
