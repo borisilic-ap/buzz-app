@@ -26,6 +26,10 @@ import {
 } from "../features/messages/thread-preferences";
 
 import {
+  setDetailsDisplayPreference,
+  useDetailsDisplayPreference,
+} from "../features/messages/details-preference";
+import {
   useFollowUpBehaviorPreference,
   setFollowUpBehaviorPreference,
 } from "../features/messages/follow-up-preference";
@@ -89,6 +93,7 @@ export function AppearanceSettings({
   communities?: Pick<Communities, "relay"> | undefined;
 }) {
   const followUp = useFollowUpBehaviorPreference();
+  const details = useDetailsDisplayPreference();
   const autocorrect = useMessageAutocorrectPreference();
   const markdownAsTyped = useMarkdownAsTypedPreference();
   const unreadFirst = useUnreadFirstPreference();
@@ -441,6 +446,30 @@ export function AppearanceSettings({
               />
             )}
             <PreferenceRow
+              title="Longer agent messages"
+              subtitle="Collapsed shows the opening summary with Show more. Open shows the whole message."
+              trailing={
+                <Select
+                  variant="compact"
+                  label="Longer agent messages"
+                  value={details.display}
+                  groups={[
+                    {
+                      label: "Show",
+                      options: [
+                        { value: "collapsed", label: "Collapsed" },
+                        { value: "open", label: "Open" },
+                      ],
+                    },
+                  ]}
+                  onValueChange={(value) => {
+                    if (value === "collapsed" || value === "open")
+                      setDetailsDisplayPreference(value);
+                  }}
+                />
+              }
+            />
+            <PreferenceRow
               title="Follow-up behavior"
               subtitle="In Solo, send follow-ups immediately or queue them until the agent finishes its previous response."
               trailing={
@@ -556,6 +585,19 @@ export function AppearanceSettings({
               onClick={() => appearance.setMessageWidth(messageWidth)}
             >
               Retry saving message width
+            </Button>
+          </ToastNotice>
+        )}
+        {active && details.unsaved && (
+          <ToastNotice
+            title="Longer message preference wasn’t saved"
+            description="This choice is active, but could not be saved on this device."
+          >
+            <Button
+              size="sm"
+              onClick={() => setDetailsDisplayPreference(details.display)}
+            >
+              Retry saving longer message preference
             </Button>
           </ToastNotice>
         )}

@@ -11,6 +11,7 @@ import { behindModal } from "../../shared/design-system/overlayLayer";
 import { Button } from "../../shared/design-system/ui/Button";
 import { Dialog } from "../../shared/design-system/ui/Dialog";
 import { useComposerScope } from "./composer-overlay";
+import { useDetailsDisplayPreference } from "./details-preference";
 import styles from "./Messages.module.css";
 import { LayerAddressContext } from "./view-layer";
 
@@ -36,7 +37,8 @@ function holdsBack(clip: HTMLElement) {
  * In a thread or a view the address never names, such as media's comments, it
  * expands in place. In a conversation on a page that addresses its views'
  * layers, the view's `LayerReader` draws it from its id, over the view's
- * composer; elsewhere this row opens it in a dialog. */
+ * composer; elsewhere this row opens it in a dialog. Set to open, it starts
+ * whole and folds and expands in place everywhere. */
 export function DetailsMessage({
   messageId,
   channelId,
@@ -62,9 +64,13 @@ export function DetailsMessage({
 }) {
   const view = useComposerScope();
   const address = useContext(LayerAddressContext);
+  const open = useDetailsDisplayPreference().display === "open";
   const [local, setLocal] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const inPlace = !!view && (!!view.local || view.rootId !== undefined);
+  // Until it is folded or expanded, it follows the setting.
+  const [toggled, setToggled] = useState<boolean>();
+  const expanded = toggled ?? open;
+  const inPlace =
+    open || (!!view && (!!view.local || view.rootId !== undefined));
   const addressed = !!address && !!view && !inPlace;
   const show = () =>
     inPlace
@@ -75,7 +81,7 @@ export function DetailsMessage({
   const close = () => setLocal(false);
   const toggle = (next: boolean) => {
     onExpand?.();
-    setExpanded(next);
+    setToggled(next);
   };
   useEffect(
     () => (local ? keepMounted?.(messageId) : undefined),
@@ -85,10 +91,15 @@ export function DetailsMessage({
   const clip = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLElement>(null);
   const [clipped, setClipped] = useState(false);
-  // Expanded, nothing is held back; the toggle stays for Show less.
+  // Expanded, nothing is held back; the toggle stays for Show less. One that
+  // starts open offers it when there is more than its brief.
   useLayoutEffect(() => {
     const element = clip.current;
-    if (!element || expanded) return;
+    if (!element) return;
+    if (expanded) {
+      setClipped((was) => was || holdsBack(element));
+      return;
+    }
     const measure = () => setClipped(holdsBack(element));
     measure();
     const observer =
