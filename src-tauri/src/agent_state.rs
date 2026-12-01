@@ -80,7 +80,7 @@ impl AgentState {
                 None => {
                     // Skip a file whose key does not give its name.
                     if let Ok(saved) = serde_json::from_str::<Hashed>(&text) {
-                        if file_name(&saved.key) == name {
+                        if file_name(dir, &saved.key) == name {
                             items.insert(saved.key.into_owned(), saved.value.into_owned());
                         }
                     }
@@ -95,8 +95,9 @@ impl AgentState {
         if key.is_empty() {
             return Err("Invalid agent state key".into());
         }
-        let name = file_name(key);
-        let text = match fs::read_to_string(self.dir()?.join(&name)) {
+        let dir = self.dir()?;
+        let name = file_name(dir, key);
+        let text = match fs::read_to_string(dir.join(&name)) {
             Ok(text) => text,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err("Could not read agent state".into()),
@@ -134,7 +135,7 @@ impl AgentState {
             return Err("Invalid agent state key".into());
         }
         let dir = self.dir()?;
-        let name = file_name(key);
+        let name = file_name(dir, key);
         let path = dir.join(&name);
         let Some(value) = value else {
             return match fs::remove_file(&path) {
@@ -187,14 +188,31 @@ impl AgentState {
     }
 }
 
-/// The file `key` is saved in: its encoded name, or `~` and the key's SHA-256
-/// when that name is too long.
-pub(crate) fn file_name(key: &str) -> String {
+/// The file `key` is saved in, in `dir`: its encoded name, or `~` and the
+/// key's SHA-256 when that name is too long.
+pub(crate) fn file_name(dir: &Path, key: &str) -> String {
     let name = encode(key);
-    if name.len() <= NAME_LIMIT {
+    if name.len() <= NAME_LIMIT && fits(dir, &name) {
         return name;
     }
     format!("{HASHED}{:x}", Sha256::digest(key.as_bytes()))
+}
+
+/// Whether `dir` and `name` make a path Windows opens without long-path
+/// support: under `MAX_PATH`, 260 UTF-16 units including the final NUL.
+#[cfg(windows)]
+fn fits(dir: &Path, name: &str) -> bool {
+    use std::os::windows::ffi::OsStrExt as _;
+    dunce::simplified(dir)
+        .join(name)
+        .as_os_str()
+        .encode_wide()
+        .count()
+        < 260
+}
+#[cfg(not(windows))]
+fn fits(_: &Path, _: &str) -> bool {
+    true
 }
 
 /// A file name for `key`: bytes other than `A-Z a-z 0-9 . _ -` become `%XX`.
@@ -313,12 +331,35 @@ mod tests {
         state.set("missing", None).unwrap();
         assert_eq!(state.load().unwrap().keys().collect::<Vec<_>>(), ["two"]);
         assert!(state.set("", Some("x")).is_err());
-        state.set(&"k".repeat(NAME_LIMIT), Some("x")).unwrap();
-        assert!(root
-            .path()
-            .join("state")
-            .join("k".repeat(NAME_LIMIT))
-            .exists());
+        let long = "k".repeat(NAME_LIMIT);
+        state.set(&long, Some("x")).unwrap();
+        let dir = root.path().join("state");
+        assert!(dir.join(file_name(&dir, &long)).exists());
+        #[cfg(not(windows))]
+        assert_eq!(file_name(&dir, &long), long);
+    }
+
+    /// On Windows a name is hashed once its full path would reach `MAX_PATH`.
+    #[cfg(windows)]
+    #[test]
+    fn hashes_names_whose_path_would_reach_max_path() {
+        use std::os::windows::ffi::OsStrExt as _;
+        let root = tempfile::tempdir().unwrap();
+        let dir = dunce::canonicalize(root.path()).unwrap().join("state");
+        let state = AgentState::new(Ok(dir.clone()));
+        let room = 259 - dir.as_os_str().encode_wide().count() - 1;
+        let (last, over) = ("k".repeat(room), "k".repeat(room + 1));
+        assert_eq!(file_name(&dir, &last), last);
+        assert!(file_name(&dir, &over).starts_with(HASHED));
+        for key in [&last, &over] {
+            assert_eq!(state.add(key, "1").unwrap(), None);
+            assert_eq!(state.add(key, "2").unwrap().as_deref(), Some("1"));
+            state.set(key, Some("3")).unwrap();
+            assert_eq!(state.read(key).unwrap().as_deref(), Some("3"));
+            assert_eq!(state.load().unwrap()[key.as_str()], "3");
+            state.set(key, None).unwrap();
+            assert_eq!(state.read(key).unwrap(), None);
+        }
     }
 
     #[test]
@@ -349,14 +390,14 @@ mod tests {
             assert_eq!(state.read(&key).unwrap().as_deref(), Some("first"));
             state.set(&key, Some("second")).unwrap();
             assert_eq!(state.read(&key).unwrap().as_deref(), Some("second"));
-            let path = dir.join(file_name(&key));
+            let path = dir.join(file_name(&dir, &key));
             fs::remove_file(&path).unwrap();
             fs::create_dir(&path).unwrap();
             assert!(state.read(&key).is_err());
             fs::remove_dir(&path).unwrap();
         }
         let key = "k".repeat(NAME_LIMIT + 1);
-        let path = dir.join(file_name(&key));
+        let path = dir.join(file_name(&dir, &key));
         for text in ["not json", r#"{"key":"other","value":"x"}"#] {
             fs::write(&path, text).unwrap();
             assert!(state.read(&key).is_err());
@@ -379,7 +420,7 @@ mod tests {
         assert!(encode(&key).len() > NAME_LIMIT);
         for key in [key.as_str(), &":".repeat(86), &"k".repeat(NAME_LIMIT + 1)] {
             state.set(key, Some("{\"a\":1}")).unwrap();
-            let name = file_name(key);
+            let name = file_name(&dir, key);
             assert!(name.starts_with(HASHED) && name.len() == 65, "{name}");
             assert!(dir.join(&name).exists());
             assert_eq!(state.load().unwrap()[key], "{\"a\":1}");

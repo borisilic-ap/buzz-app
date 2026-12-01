@@ -609,7 +609,7 @@ pub(crate) async fn plugin_host_upload(
         let grants = with_manager(manager, move |manager| manager.host_grants(&id, &revision))
             .await
             .map_err(|_| "Host request is unavailable")?;
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let home = dirs::home_dir();
         let path = upload_path(&grants, &url, &upload.file.path, home.as_deref())?;
         let bytes = tokio::fs::read(&path)
             .await
@@ -667,13 +667,13 @@ pub(crate) fn archive_path(
     let invalid = || format!("An upload is a {UPLOAD_EXTENSION} file in your home directory");
     let path = std::path::Path::new(path);
     let home = home
-        .and_then(|home| home.canonicalize().ok())
+        .and_then(|home| dunce::canonicalize(home).ok())
         .ok_or_else(invalid)?;
     if !path.is_absolute() || !path.to_string_lossy().ends_with(UPLOAD_EXTENSION) {
         return Err(invalid());
     }
     let metadata = std::fs::symlink_metadata(path).map_err(|_| "The upload file does not exist")?;
-    let resolved = path.canonicalize().map_err(|_| invalid())?;
+    let resolved = dunce::canonicalize(path).map_err(|_| invalid())?;
     if !metadata.is_file() || !resolved.starts_with(&home) || resolved != path {
         return Err(invalid());
     }
@@ -1090,7 +1090,7 @@ mod tests {
             "Host request origin is not declared"
         );
         let home = tempfile::tempdir().unwrap();
-        let home = home.path().canonicalize().unwrap();
+        let home = dunce::canonicalize(home.path()).unwrap();
         let archive = home.join("app/artifact.tar.gz");
         std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
         std::fs::write(&archive, b"gz").unwrap();
