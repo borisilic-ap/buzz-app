@@ -1578,6 +1578,10 @@ mod tests {
                     body.len()
                 );
                 let _ = socket.write_all(reply.as_bytes()).await;
+                // Read the unread request body before closing: Windows resets a
+                // socket closed with data unread, losing the reply.
+                let _ = socket.shutdown().await;
+                let _ = socket.read_to_end(&mut Vec::new()).await;
             }
         });
         (base, requests)

@@ -433,6 +433,8 @@ async fn invalid_receipts_and_changed_recipient_owner_cannot_settle_or_reseal_a_
     assert_eq!(state.rows.len(), 2);
 }
 
+// Windows cannot rename a folder that holds an open file.
+#[cfg(unix)]
 #[tokio::test]
 async fn mismatched_mapping_and_unwritable_pending_state_never_upload() {
     let service = Service::new().await;
@@ -783,6 +785,8 @@ async fn canceled_recovery_drops_candidates_and_a_late_response_cannot_publish_t
     }
 }
 
+// Windows cannot rename a folder that holds an open file.
+#[cfg(unix)]
 #[tokio::test]
 async fn completion_persistence_failure_retains_the_same_pending_bytes_for_restart() {
     let service = Service::new().await;
