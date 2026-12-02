@@ -1,5 +1,6 @@
 import {
   useRef,
+  useState,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -10,7 +11,11 @@ import {
   PanelHeaderLabel,
 } from "../../shared/design-system/ui/PanelHeader";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
-import { XIcon } from "../../shared/design-system/icons";
+import {
+  ArrowsInIcon,
+  ArrowsOutIcon,
+  XIcon,
+} from "../../shared/design-system/icons";
 import { useModalBoundary } from "./useModalBoundary";
 import { MediaActionAnnouncements } from "./MediaActionAnnouncements";
 import {
@@ -41,6 +46,7 @@ export function MediaReviewFrame({
   close,
 }: MediaReviewFrameProps) {
   const backdrop = useRef<HTMLDivElement>(null);
+  const [maximized, setMaximized] = useState(false);
   const { dismiss } = useReviewEntrance(
     frame,
     origin,
@@ -55,6 +61,7 @@ export function MediaReviewFrame({
       ref={backdrop}
       className={`${styles.mediaReviewBackdrop} ${styles.darkReviewBackdrop}`}
       data-dialog-layer=""
+      data-maximized={maximized || undefined}
       role="presentation"
       onMouseDown={(event) => {
         if (event.button === 0 && event.target === event.currentTarget)
@@ -90,6 +97,20 @@ export function MediaReviewFrame({
             actions={
               <>
                 {actions}
+                <IconButton
+                  size="compact"
+                  type="button"
+                  aria-label={maximized ? "Restore viewer" : "Maximize viewer"}
+                  aria-pressed={maximized}
+                  onClick={() => setMaximized(!maximized)}
+                  icon={
+                    maximized ? (
+                      <ArrowsInIcon size={20} aria-hidden="true" />
+                    ) : (
+                      <ArrowsOutIcon size={20} aria-hidden="true" />
+                    )
+                  }
+                />
                 <IconButton
                   size="compact"
                   type="button"

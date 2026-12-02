@@ -2957,6 +2957,25 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
 .darkReviewBackdrop > .mediaReviewViewer {
   position: relative;
 }
+/* Maximized: the viewer fills the window. After the small-window rule so
+   it wins there too. */
+.darkReviewBackdrop[data-maximized] {
+  padding: 0;
+}
+.darkReviewBackdrop[data-maximized] .mediaReviewViewer {
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* The native traffic lights overlay the window's top-left corner. */
+body:has(.shell-header-mac)
+  .darkReviewBackdrop[data-maximized]
+  .mediaReviewHeading {
+  padding-inline-start: calc(var(--space-16) + var(--space-4));
+}
 .mediaReviewViewer[data-review-closing] {
   pointer-events: none;
   transition: none;
